@@ -422,7 +422,7 @@ const $ = id => document.getElementById(id);
 const FIELDS = ["port","host","slots","context","kv_pool","kv","reserve","prefill_chunk",
   "sample_threads","thinking_budget","effort_raise","temperature","top_p","top_k","min_p",
   "presence_penalty","repetition_penalty","decode_wire","vision","drafter","drafter_cut",
-  "feat_tap","step_rows","card"];
+  "feat_tap","step_rows","card","drafter_path"];
 // Mirrors the server's DEFAULTS. applyPreset spreads this first so a key a preset omits
 // (drafter_path, model, build, ...) resets to its default instead of leaking the previous
 // preset's value. drafter_path "" = use the default DFlash2 drafter; "none" = MTP-only lane.
@@ -494,6 +494,7 @@ const FLAG_TAB = {
 // Core tab rows: the old Launch settings inputs, in their original order.
 // [id, label, type, attrs, placeholder, title, options]
 const CORE_ROWS = [
+  ["drafter_path","drafter path","text"],
   ["context","context","number"],
   ["__ctxpills","","pills"],
   ["kv_pool","kv pool tokens","text"],
