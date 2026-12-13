@@ -343,6 +343,10 @@ pre{margin:0; background:var(--bg); border:1px solid var(--border); border-radiu
           The grey XEN_* rows in the other tabs mirror these.</div>
         <div id="coreRows"></div>
       </div>
+      <div class="core-group" id="specSettings" style="display:none">
+        <div class="core-note">Drafter launch settings</div>
+        <div id="specRows"></div>
+      </div>
       <div class="flags-list" id="flagList"></div>
       <div class="note">Tick a setting to override it — the override goes on the launch line and wins.
         Grey rows are already set in the Core tab.</div>
@@ -493,8 +497,12 @@ const FLAG_TAB = {
 };
 // Core tab rows: the old Launch settings inputs, in their original order.
 // [id, label, type, attrs, placeholder, title, options]
+const SPEC_ROWS = [
+  ["drafter_path","drafter path","text",null,
+   "Default drafter","Checkpoint directory; empty = default, none = no block drafter"],
+];
+
 const CORE_ROWS = [
-  ["drafter_path","drafter path","text"],
   ["context","context","number"],
   ["__ctxpills","","pills"],
   ["kv_pool","kv pool tokens","text"],
@@ -551,6 +559,7 @@ function coreRowHtml(r){
 }
 function buildCoreTab(){
   $("coreRows").innerHTML = CORE_ROWS.map(coreRowHtml).join("");
+  $("specRows").innerHTML = SPEC_ROWS.map(coreRowHtml).join("");
   // re-wire: change -> saveSettings, pills -> set value + save
   FIELDS.forEach(k=>{ const el = $(k); if (el) el.addEventListener("change", saveSettings); });
   document.querySelectorAll("#ctxPills button").forEach(b=>b.addEventListener("click", async ()=>{
@@ -832,6 +841,9 @@ function flagActive(f){ return (f.env in OVERRIDES) && !SETTINGS_ENVS.has(f.env)
 function flagSort(a, b){ return (flagActive(b)?1:0) - (flagActive(a)?1:0); }
 function renderFlags(){
   const q = ($("flagSearch").value || "").trim().toLowerCase();
+  const specMatch = q && ("drafter path drafter_path XEN_DRAFTER_MODEL".toLowerCase().includes(q));
+  $("specSettings").style.display =
+    (q ? specMatch : CURRENT_TAB === "spec") ? "" : "none";
   // search mode: every tab that has matches, stacked, with a group header
   if (q) {
     const coreRows = CORE_ROWS.filter(r=>r[2]!=="pills" && r[1].toLowerCase().includes(q));
@@ -854,7 +866,8 @@ function renderFlags(){
     $("coreTab").style.display = "none";
     $("flagCount").textContent = `${groups.reduce((n,g)=>n+(g.id==="core"?0:(g.body.match(/flag-row/g)||[]).length),0)} / ${FLAGS.length} match`;
     document.querySelectorAll(".flag-tab-btn").forEach(b=>{
-      const hit = groups.some(g=>g.id===b.dataset.tab);
+      const hit = groups.some(g=>g.id===b.dataset.tab)
+        || (specMatch && b.dataset.tab === "spec");
       b.classList.toggle("hit", hit && b.dataset.tab!==CURRENT_TAB);
       b.classList.toggle("dim", !hit);
     });
