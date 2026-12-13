@@ -73,6 +73,77 @@ def cur_drafter():
     return DRAFTER
 
 
+def drafter_config(path: Path) -> dict | None:
+    """Identify a DFlash-compatible checkpoint by its configuration."""
+    try:
+        cfg = json.loads((path / "config.json").read_text())
+        archs = cfg.get("architectures") or []
+        if (
+            any("dflash" in str(a).lower() for a in archs)
+            or isinstance(cfg.get("dflash_config"), dict)
+        ):
+            return cfg
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def discover_drafters() -> list[dict]:
+    """Discover local DFlash checkpoints, including symlinked directories."""
+    roots = [
+        MODELS_DIR,
+        Path.home() / "models-src",
+        DRAFTER.parent,
+    ]
+    extra = os.environ.get("BLINE_DRAFTERS_DIR", "")
+    if extra:
+        roots.extend(
+            Path(v).expanduser()
+            for v in extra.split(os.pathsep) if v
+        )
+
+    out = []
+    seen = set()
+
+    for root in roots:
+        try:
+            candidates = sorted(root.iterdir())
+        except OSError:
+            continue
+
+        for p in candidates:
+            if p.name.startswith(".") or not p.is_dir():
+                continue
+
+            real = p.resolve()
+            if real in seen:
+                continue
+
+            cfg = drafter_config(real)
+            if cfg is None:
+                continue
+
+            try:
+                shards = list(real.glob("*.safetensors"))
+                if not shards:
+                    continue
+                size = sum(f.stat().st_size for f in shards)
+            except OSError:
+                continue
+
+            seen.add(real)
+            out.append({
+                "name": p.name,
+                "path": str(real),
+                "architecture": (cfg.get("architectures") or ["DFlash"])[0],
+                "layers": cfg.get("num_hidden_layers"),
+                "block_size": cfg.get("block_size"),
+                "gb": round(size / 1e9, 2),
+            })
+
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
 def discover_models() -> list[dict]:
     """Every B-Line-loadable checkpoint under MODELS_DIR, symlinks included.
 
@@ -89,6 +160,8 @@ def discover_models() -> list[dict]:
             continue  # drafters are picked by the model, never launched as one
         real = p.resolve()
         if real in seen or not real.is_dir():
+            continue
+        if drafter_config(real) is not None:
             continue
         cfg = (real / "config.json").is_file()
         try:
@@ -1267,6 +1340,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"app": APP_VERSION, "build_id": build_id(), "settings": settings(),
                         "model": model_status(), "models": discover_models(),
                         "model_selected": str(cur_model()),
+                        "drafters": discover_drafters(),
                         "engine": engine_info(), "builds": builds_info(),
                         "system": system_info(), "server": server_state(),
                         "presets": load_presets(), "deleted_builtins": deleted_builtins_list(),

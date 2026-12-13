@@ -559,7 +559,26 @@ function coreRowHtml(r){
 }
 function buildCoreTab(){
   $("coreRows").innerHTML = CORE_ROWS.map(coreRowHtml).join("");
-  $("specRows").innerHTML = SPEC_ROWS.map(coreRowHtml).join("");
+  $("specRows").innerHTML = `
+    <div class="row">
+      <label for="drafterSelect">drafter model</label>
+      <select id="drafterSelect"></select>
+    </div>` + SPEC_ROWS.map(coreRowHtml).join("");
+
+  $("drafterSelect").addEventListener("change", async ()=>{
+    const value = $("drafterSelect").value;
+    const input = $("drafter_path");
+
+    if (value === "__custom__") {
+      input.closest("[data-core]").style.display = "";
+      input.focus();
+      return;
+    }
+
+    input.value = value;
+    input.closest("[data-core]").style.display = "none";
+    await saveSettings();
+  });
   // re-wire: change -> saveSettings, pills -> set value + save
   FIELDS.forEach(k=>{ const el = $(k); if (el) el.addEventListener("change", saveSettings); });
   document.querySelectorAll("#ctxPills button").forEach(b=>b.addEventListener("click", async ()=>{
@@ -612,6 +631,45 @@ function metric(label, used, total, valText){
     <div class="hw-track"><i class="hw-fill ${lvl}" style="width:${pct}%"></i></div>
   </div>`;
 }
+function renderDrafterSelect(drafters, current){
+  const sel = $("drafterSelect");
+  const input = $("drafter_path");
+  if (!sel || !input) return;
+
+  // Preserve an active manual path edit during state polling.
+  if (document.activeElement === input ||
+      document.activeElement === sel) return;
+
+  const value = String(current ?? "");
+  sel.replaceChildren();
+
+  sel.add(new Option("Default (automatic)", ""));
+  sel.add(new Option("None (no block drafter)", "none"));
+
+  for (const d of drafters || []) {
+    const details = [
+      d.layers ? `${d.layers} layers` : "",
+      d.block_size ? `block ${d.block_size}` : "",
+      d.gb != null ? `${d.gb} GB` : ""
+    ].filter(Boolean).join(" · ");
+
+    sel.add(new Option(
+      d.name + (details ? ` · ${details}` : ""),
+      d.path
+    ));
+  }
+
+  sel.add(new Option("Custom path...", "__custom__"));
+
+  const known = Array.from(sel.options)
+    .some(o => o.value === value && o.value !== "__custom__");
+
+  sel.value = known ? value : "__custom__";
+  input.value = value;
+  input.closest("[data-core]").style.display =
+    known ? "none" : "";
+}
+
 function collect(){
   const o = {
     model: $("modelSelect").value,
@@ -754,6 +812,7 @@ function render(d){
   renderTabsBar();
   renderPresets(d.presets || [], d.deleted_builtins || []);
   fill(d.settings);
+  renderDrafterSelect(d.drafters || [], d.settings.drafter_path);
   renderFlags();
 }
 

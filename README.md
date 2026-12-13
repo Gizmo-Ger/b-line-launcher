@@ -120,3 +120,29 @@ settings), `presets.json` (your presets), `deleted-builtins.json`, `last-launch.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+### Automatic Drafter Discovery
+
+The Spec. Decode tab provides a dynamic drafter selector.
+
+DFlash checkpoints are identified by their configuration rather than
+their directory names. The launcher searches:
+
+- The configured model directory (`BLINE_MODELS_DIR`)
+- `~/models-src`
+- The parent directory of the default drafter
+- Additional directories defined by `BLINE_DRAFTERS_DIR`
+  (colon-separated paths on Linux)
+
+The selector supports:
+
+- Default automatic drafter selection
+- Discovered local drafter checkpoints
+- No block drafter (`none`)
+- Custom checkpoint paths
+
+Symbolic links are supported and duplicate paths are eliminated.
+Discovered drafters are excluded from the regular model selector.
+Existing presets remain compatible.
+
+Discovery does not guarantee compatibility with the selected target model.
