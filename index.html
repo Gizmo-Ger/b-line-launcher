@@ -604,7 +604,10 @@ function metric(label, used, total, valText){
   </div>`;
 }
 function collect(){
-  const o = {};
+  const o = {
+    model: $("modelSelect").value,
+    build: $("buildSelect").value
+  };
   FIELDS.forEach(k=>{ const el = $(k); if (el) o[k] = el.value; });
   return o;
 }
