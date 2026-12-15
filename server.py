@@ -41,6 +41,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -130,6 +131,41 @@ DEFAULTS = {
     "temperature": "", "top_p": "", "top_k": "", "min_p": "",
     "presence_penalty": "", "repetition_penalty": "",
 }
+
+# Required numeric settings: the launcher does int() on these (port probe, cmd_preview,
+# Hermes sync), so an empty or non-numeric value must never be persisted. Presets may
+# store them as numeric strings; both forms are accepted.
+REQUIRED_INTS = ("port", "card", "slots", "context", "prefill_chunk", "thinking_budget",
+                 "effort_raise", "drafter", "feat_tap", "step_rows", "sample_threads", "vision")
+
+# Engine semantics per setting (flags_db.json / docs/server-env.md): 0 is a legitimate
+# "off / model default" value for toggles and budgets; only counters that must be
+# positive are stricter. feat_tap accepts 0/1 only - the engine exits on any other
+# value. No arbitrary upper limits; port is protocol-bound.
+MIN_VALUE = {"port": 1, "card": 0, "slots": 1, "context": 1, "prefill_chunk": 0,
+             "thinking_budget": 0, "effort_raise": 0, "drafter": 0, "feat_tap": 0,
+             "step_rows": 0, "sample_threads": 1, "vision": 0}
+EXACT_VALUES = {"feat_tap": (0, 1)}
+
+
+def _int_or_none(v):
+    """int() for a setting that may arrive as a number or a numeric string; None when
+    empty or non-numeric."""
+    try:
+        return int(str(v).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def _valid_int(key, v):
+    """True when v satisfies the setting's engine semantics (False for None)."""
+    if v is None:
+        return False
+    if key == "port":
+        return 1 <= v <= 65535
+    if v < MIN_VALUE[key]:
+        return False
+    return key not in EXACT_VALUES or v in EXACT_VALUES[key]
 
 CTX_RUNGS = [262144, 524288, 1048576]
 KVPOOL_RUNGS = ["auto", 262144, 524288, 1048576]
@@ -323,6 +359,15 @@ def settings() -> dict:
         s.update(json.loads(CONFIG.read_text()))
     except Exception:  # noqa: BLE001
         pass
+    # Repair invalid required numerics to their defaults: a corrupted config.json (or one
+    # written by an older launcher) must never crash the status/launch paths that int().
+    for key in REQUIRED_INTS:
+        if not _valid_int(key, _int_or_none(s.get(key))):
+            s[key] = DEFAULTS[key]
+    # A persisted overrides value of the wrong type (older launcher, hand edit) is reset
+    # to {} here, before any dict() conversion downstream.
+    if not isinstance(s.get("overrides"), dict):
+        s["overrides"] = {}
     return s
 
 
@@ -509,20 +554,83 @@ def sync_hermes_served_name(served: str, port: int) -> str:
     return f"· Hermes model → {served}"
 
 
+def validate_settings(s: dict) -> None:
+    """Centralized validation for persisted/launched settings. Raises ValueError with a
+    message fit for HTTP 400. Upstream semantics preserved: model / drafter_path may be
+    empty (default selection; "none" stays valid for the drafter), optional sampling
+    parameters may be empty; required numerics follow their engine semantics."""
+    if not isinstance(s, dict):
+        raise ValueError("settings must be a JSON object")
+    for key in REQUIRED_INTS:
+        raw = s.get(key)
+        v = _int_or_none(raw)
+        if v is None:
+            raise ValueError(f"invalid value for required setting '{key}': {raw!r}")
+        if not _valid_int(key, v):
+            if key == "port":
+                raise ValueError(f"port out of range: {v}")
+            if key in EXACT_VALUES:
+                raise ValueError(f"'{key}' must be one of {EXACT_VALUES[key]}: {v}")
+            raise ValueError(f"'{key}' must be >= {MIN_VALUE[key]}: {v}")
+    if not isinstance(s.get("overrides") or {}, dict):
+        raise ValueError("overrides must be an object")
+
+
+_CONFIG_LOCK = threading.Lock()  # serializes config.json read-modify-write transactions
+
+
+def _overrides_payload(body: dict) -> dict:
+    """The overrides mapping of a request body. Absent or explicit null is the upstream
+    no-op; any other non-dict type raises ValueError for a 400."""
+    ov = body.get("overrides")
+    if ov is None:
+        return {}
+    if not isinstance(ov, dict):
+        raise ValueError("overrides must be an object")
+    return ov
+
+
+def write_config_atomic(s: dict) -> None:
+    """Validate, then persist: a unique temp file in the config's directory (mkstemp is
+    thread-safe, unlike a PID-suffixed name), fsync, restrictive perms, atomic
+    os.replace. On any failure the previous config stays intact and the temp file is
+    removed."""
+    validate_settings(s)
+    fd, tmp = tempfile.mkstemp(prefix=f".{CONFIG.name}.", suffix=".tmp",
+                               dir=str(CONFIG.parent))
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(s, f, indent=1)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CONFIG)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save_settings(new: dict) -> dict:
-    cur = settings()
-    ov = dict(cur.get("overrides") or {})
-    ov.update(new.pop("overrides", None) or {})
-    old_model = Path(str(cur.get("model") or MODEL))
-    cur.update(new)
-    # The served name follows the checkpoint: generated (folder name / .env pin) and
-    # inserted into overrides whenever it is empty or still the previous model's generated
-    # name. A name typed by hand is kept.
-    new_model = Path(str(cur.get("model") or MODEL))
-    ov = reconcile_served_name(ov, new_model)
-    cur["overrides"] = ov
-    CONFIG.write_text(json.dumps(cur, indent=1))
-    return cur
+    with _CONFIG_LOCK:
+        req_ov = _overrides_payload(new)
+        cur = settings()
+        ov = dict(cur.get("overrides") or {})
+        ov.update(req_ov)
+        new.pop("overrides", None)
+        old_model = Path(str(cur.get("model") or MODEL))
+        cur.update(new)
+        # The served name follows the checkpoint: generated (folder name / .env pin) and
+        # inserted into overrides whenever it is empty or still the previous model's generated
+        # name. A name typed by hand is kept.
+        new_model = Path(str(cur.get("model") or MODEL))
+        ov = reconcile_served_name(ov, new_model)
+        cur["overrides"] = ov
+        write_config_atomic(cur)
+        return cur
 
 
 def unit_active() -> bool:
@@ -1311,17 +1419,42 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError):
+            self._json({"ok": False, "message": "malformed Content-Length"}, 400)
+            return
+        if n < 0:
+            self._json({"ok": False, "message": "negative Content-Length"}, 400)
+            return
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        except (ValueError, UnicodeDecodeError):
+            self._json({"ok": False, "message": "malformed JSON payload"}, 400)
+            return
+        if not isinstance(body, dict):
+            self._json({"ok": False, "message": "payload must be a JSON object"}, 400)
+            return
         s = settings()
         if path == "/api/launch":
-            merged = {**s, **{k: v for k, v in body.items() if k != "overrides"}}
-            if "overrides" in body:
-                merged["overrides"] = {**(s.get("overrides") or {}), **body["overrides"]}
+            try:
+                req_ov = _overrides_payload(body)
+                merged = {**s, **{k: v for k, v in body.items() if k != "overrides"}}
+                if "overrides" in body:
+                    merged["overrides"] = {**(s.get("overrides") or {}), **req_ov}
+                validate_settings(merged)
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+                return
             self._json(launch(merged))
         elif path == "/api/stop":
             self._json(stop())
         elif path == "/api/restart":
+            try:
+                validate_settings(s)
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+                return
             st = stop()
             out = launch(s)
             out["stop"] = st
@@ -1329,19 +1462,33 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/rebuild":
             self._json(rebuild())
         elif path == "/api/settings":
-            self._json({"ok": True, "settings": save_settings(body)})
+            try:
+                self._json({"ok": True, "settings": save_settings(body)})
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+            except OSError as e:
+                self._json({"ok": False, "message": f"config write failed: {e}"}, 500)
         elif path == "/api/overrides":
-            cur = settings()
-            ov = dict(cur.get("overrides") or {})
-            if body.get("clear"):
-                ov = {}
-            for k, v in (body.get("overrides") or {}).items():
-                if v in ("", None):
-                    ov.pop(k, None)
-                else:
-                    ov[k] = v
-            cur["overrides"] = ov
-            CONFIG.write_text(json.dumps(cur, indent=1))
+            try:
+                req_ov = _overrides_payload(body)
+                with _CONFIG_LOCK:
+                    cur = settings()
+                    ov = dict(cur.get("overrides") or {})
+                    if body.get("clear"):
+                        ov = {}
+                    for k, v in req_ov.items():
+                        if v in ("", None):
+                            ov.pop(k, None)
+                        else:
+                            ov[k] = v
+                    cur["overrides"] = ov
+                    write_config_atomic(cur)
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+                return
+            except OSError as e:
+                self._json({"ok": False, "message": f"config write failed: {e}"}, 500)
+                return
             self._json({"ok": True, "overrides": ov, "cmd": cmd_preview(cur)})
         elif path == "/api/presets/save":
             user = []
