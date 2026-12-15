@@ -1076,6 +1076,13 @@ def _float_or_none(v):
         return None
 
 
+def _spill_gib_ok(v) -> bool:
+    """XEN_KV_SPILL_GIB: a finite number >= 0; 0 is the engine's uncapped value
+    (kv_spill.cpp: cap_ = cap_bytes; // 0 = uncapped). No upper limit."""
+    f = _float_or_none(v)
+    return f is not None and f == f and abs(f) != float("inf") and f >= 0
+
+
 def hardware_info(force: bool = False) -> dict:
     """Static host facts for the compatibility evaluator: CPU ISA flags, physical/
     logical cores, compute GPUs (BMC adapters excluded) with PCI ids, RAM. The VRAM
@@ -1255,7 +1262,8 @@ def engine_rev() -> str | None:
 
 
 def evaluate_compatibility(settings: dict, hardware: dict, model: dict,
-                           drafter: dict | None, engine: dict) -> list[dict]:
+                           drafter: dict | None, engine: dict,
+                           spill: dict | None = None) -> list[dict]:
     """Pure compatibility evaluation - no I/O, no probes. Only source-confirmed
     rules; unknown metadata is never treated as compatible or incompatible; VRAM
     demand is never estimated from checkpoint file sizes (the engine refuses what
@@ -1485,6 +1493,50 @@ def evaluate_compatibility(settings: dict, hardware: dict, model: dict,
         add("feat_tap", "drafter", sev_engine("incompatible"),
             f"feat_tap {ft} is not 0 or 1: the engine exits 2",
             ev_engine("docs/server-env.md XEN_DRAFTER_FEAT_TAP"))
+
+    # --- KV spill: activation is the configured directory (no enable flag exists);
+    # resource findings come from the read-only probe, never auto-fix anything
+    if str(ov.get("XEN_SPILL_ASYNC") or "") == "1" \
+            and str(ov.get("XEN_SPILL_BATCH") or "") == "0":
+        add("spill_async_batch", "memory", sev_engine("incompatible"),
+            "XEN_SPILL_ASYNC=1 needs XEN_SPILL_BATCH on; batch=0 is refused",
+            ev_engine("docs/server-env.md XEN_SPILL_ASYNC"))
+    for env, lo, hi in (("XEN_SPILL_STAGE_MIB", 128, 65536),
+                        ("XEN_SPILL_BOUNCE_MIB", 1, 1024)):
+        v = _float_or_none(ov.get(env))
+        if v is not None and not lo <= v <= hi:
+            add("spill_range", "memory", "warning",
+                f"{env} {v:g} outside the documented {lo}..{hi}",
+                "docs/server-env.md")
+    if spill is not None:
+        if not spill.get("enabled"):
+            add("spill", "memory", "compatible", "KV spill off (no directory)",
+                "XEN_KV_SPILL_DIR unset")
+        else:
+            sd = spill.get("dir")
+            if not spill.get("exists"):
+                add("spill_dir", "memory", "warning",
+                    ("spill dir and parent missing: "
+                     if not spill.get("parent_exists")
+                     else "spill dir missing (parent available): ") + str(sd),
+                    "read-only probe")
+            elif spill.get("writable") is False:
+                add("spill_dir", "memory", "warning",
+                    "spill dir not writable: " + str(sd), "read-only probe")
+            gib = _float_or_none(ov.get("XEN_KV_SPILL_GIB"))
+            free = spill.get("disk_free_gb")
+            if gib is not None and free is not None:
+                if gib > free:
+                    add("spill_capacity", "memory", "warning",
+                        f"spill capacity {gib:g} GiB exceeds {free:g} GiB free",
+                        "shutil.disk_usage")
+                else:
+                    add("spill_capacity", "memory", "compatible",
+                        f"spill capacity {gib:g} GiB within {free:g} GiB free",
+                        "shutil.disk_usage")
+            elif gib is None and free is None:
+                add("spill_resources", "memory", "unknown",
+                    "spill resource availability unknown", "probe")
 
     # --- engine build: a confirmed missing binary is incompatible; unavailable
     # build information stays unknown
@@ -2058,6 +2110,32 @@ def build_provenance(build: str) -> dict:
             "verified_binary_rev": None}
 
 
+def spill_probe(ov: dict) -> dict:
+    """Read-only spill resource probe: checks the configured spill directory
+    without creating files or directories."""
+    d = str((ov or {}).get("XEN_KV_SPILL_DIR") or "").strip()
+    if not d:
+        return {"enabled": False}
+    info = {"enabled": True, "dir": d}
+    p = Path(d).expanduser()
+    info["exists"] = p.is_dir()
+    info["parent_exists"] = p.parent.is_dir()
+    if p.is_dir():
+        info["writable"] = os.access(p, os.W_OK)
+        probe = p
+    elif p.parent.is_dir():
+        info["writable"] = os.access(p.parent, os.W_OK)
+        probe = p.parent
+    else:
+        info["writable"] = None
+        probe = None
+    try:
+        info["disk_free_gb"] = round(shutil.disk_usage(probe or "/").free / 1e9, 1)
+    except OSError:
+        info["disk_free_gb"] = None
+    return info
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet
         pass
@@ -2198,8 +2276,11 @@ class Handler(BaseHTTPRequestHandler):
                     for k, v in req_ov.items():
                         if v in ("", None):
                             ov.pop(k, None)
-                        else:
-                            ov[k] = v
+                            continue
+                        if k == "XEN_KV_SPILL_GIB" and not _spill_gib_ok(v):
+                            raise ValueError("XEN_KV_SPILL_GIB must be a finite "
+                                             "number >= 0 (0 = uncapped)")
+                        ov[k] = v
                     cur["overrides"] = ov
                     write_config_atomic(cur)
             except ValueError as e:
@@ -2271,10 +2352,11 @@ class Handler(BaseHTTPRequestHandler):
                 em = {"build": b, "exe": exe, "rev": prov["checkout_rev"],
                       "generated_rev": prov["generated_rev"],
                       "binary_rev": prov["verified_binary_rev"]}
-                checks = evaluate_compatibility(cand, hw, mm, dm, em)
+                spill = spill_probe(cand.get("overrides") or {})
+                checks = evaluate_compatibility(cand, hw, mm, dm, em, spill)
                 self._json({"ok": True, "status": compat_overall(checks),
                             "checks": checks, "hardware": hw, "model": mm,
-                            "drafter": dm, "engine": em,
+                            "drafter": dm, "engine": em, "spill": spill,
                             "unknown": [c["id"] for c in checks
                                         if c["severity"] == "unknown"]})
             except ValueError as e:

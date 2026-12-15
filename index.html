@@ -519,6 +519,7 @@ const CORE_ROWS = [
   ["host","host","text"],
   ["slots","slots","number"],
   ["reserve","reserve GiB","text"],
+  ["__kvspill","KV Spill","spill"],
   ["prefill_chunk","prefill chunk","number"],
   ["sample_threads","sample threads","number"],
   ["thinking_budget","thinking budget","number"],
@@ -555,6 +556,22 @@ function coreRowHtml(r){
           <button type="button" data-kv="524288">500K</button>
           <button type="button" data-kv="1048576">1M</button></div>`;
     return pills;
+  }
+  if (type === "spill") {
+    return `<div class="core-group" style="border:1px solid var(--border); border-radius:8px; padding:6px 8px; margin:6px 0;">
+      <div class="glabel" style="cursor:pointer" onclick="toggleSpillAdv()">KV Spill <span id="spillStatus" style="font-weight:400;text-transform:none"></span><span style="float:right;font-weight:400">▾ advanced</span></div>
+      <div class="row"><label for="spillDir">spill dir</label><input type="text" id="spillDir" placeholder="(off)" title="XEN_KV_SPILL_DIR — empty = spill off; there is no separate enable flag"></div>
+      <div class="row"><label for="spillGib">capacity GiB</label><input type="text" id="spillGib" placeholder="engine default" title="XEN_KV_SPILL_GIB"></div>
+      <div class="row"><label>disk free</label><span id="spillDisk" class="note" style="text-transform:none">—</span></div>
+      <div class="note" id="spillSrc" style="text-transform:none"></div>
+      <div id="spillAdv" style="display:none">
+        <div class="row"><label for="spillAsync">async</label><select id="spillAsync"><option value=""></option><option value="0">0 (engine thread)</option><option value="1">1 (background writer)</option></select></div>
+        <div class="row"><label for="spillBatch">batch</label><select id="spillBatch"><option value=""></option><option value="1">1 (batched, default)</option><option value="0">0 (page-by-page, kills async)</option></select></div>
+        <div class="row"><label for="spillStage">stage MiB</label><input type="text" id="spillStage" placeholder="6144" title="XEN_SPILL_STAGE_MIB (128..65536)"></div>
+        <div class="row"><label for="spillBounce">bounce MiB</label><input type="text" id="spillBounce" placeholder="64" title="XEN_SPILL_BOUNCE_MIB (1..1024)"></div>
+        <div class="note" id="spillMeta" style="text-transform:none"></div>
+      </div>
+    </div>`;
   }
   const t = title ? ` title="${title}"` : "";
   let input;
@@ -595,6 +612,14 @@ function buildCoreTab(){
   document.querySelectorAll("#kvPills button").forEach(b=>b.addEventListener("click", async ()=>{
     $("kv_pool").value = b.dataset.kv; await saveSettings(); fill(S.settings);
   }));
+  // KV spill dedicated controls: the same override store as the flag editor
+  [["spillDir","XEN_KV_SPILL_DIR"],["spillGib","XEN_KV_SPILL_GIB"],
+   ["spillAsync","XEN_SPILL_ASYNC"],["spillBatch","XEN_SPILL_BATCH"],
+   ["spillStage","XEN_SPILL_STAGE_MIB"],["spillBounce","XEN_SPILL_BOUNCE_MIB"]]
+  .forEach(([id, env])=>{
+    const el = $(id);
+    if (el) el.addEventListener("change", ()=>setFlag(env, el.value.trim()));
+  });
 }
 function tabActiveCount(id){
   return FLAGS.filter(f=>(FLAG_TAB[f.env]||"advanced")===id
@@ -823,6 +848,7 @@ function render(d){
   fill(d.settings);
   renderDrafterSelect(d.drafters || [], d.settings.drafter_path);
   renderFlags();
+  renderSpill();
 }
 
 function presetActive(p){
@@ -877,6 +903,7 @@ async function refreshCompat(){
   catch (e) { if (seq === compatSeq) renderCompat({status: "unknown", checks: []}); return; }
   if (seq !== compatSeq) return;  // stale response: a newer request is in flight
   renderCompat(d);
+  renderSpillDisk(d.spill);
 }
 function renderCompat(d){
   compatData = d;
@@ -919,13 +946,14 @@ async function loadFlags(){
   window._flagsFresh = d.fresh;
   window._flagsCli = d.cli_count || 0;
   renderFlags();
+  renderSpill();
 }
 async function refreshFlags(){
   const d = await api("/api/flags/refresh", {});
   if (d.ok) {
     FLAGS = d.flags || []; OVERRIDES = d.overrides || {};
     window._flagsFresh = true; window._flagsCli = (d.cli_flags || []).length;
-    renderFlags(); toast("flags refreshed", d.source || "");
+    renderFlags(); renderSpill(); toast("flags refreshed", d.source || "");
   } else toast("refresh failed", d.message, true);
 }
 function flagRowHtml(f){
@@ -1018,8 +1046,48 @@ async function setFlag(env, value){
   OVERRIDES = d.overrides || {};
   $("cmdOut").textContent = d.cmd; LAST_CMD = d.cmd;
   renderFlags();
+  renderSpill();
   renderTabsBar();
-  renderPresets(S.presets || [], S.deleted_builtins || []);
+}
+
+function toggleSpillAdv(){
+  const el = $("spillAdv");
+  if (el) el.style.display = el.style.display === "none" ? "" : "none";
+}
+function renderSpill(){
+  const dir = $("spillDir");
+  if (!dir) return;
+  const ov = OVERRIDES || {};
+  dir.value = ov.XEN_KV_SPILL_DIR ?? "";
+  $("spillGib").value = ov.XEN_KV_SPILL_GIB ?? "";
+  $("spillAsync").value = ov.XEN_SPILL_ASYNC ?? "";
+  $("spillBatch").value = ov.XEN_SPILL_BATCH ?? "";
+  $("spillStage").value = ov.XEN_SPILL_STAGE_MIB ?? "";
+  $("spillBounce").value = ov.XEN_SPILL_BOUNCE_MIB ?? "";
+  const on = !!(ov.XEN_KV_SPILL_DIR ?? "").trim();
+  const st = $("spillStatus");
+  st.textContent = on ? "on" : "off (no dir)";
+  st.style.color = on ? "var(--green)" : "var(--text-dim)";
+  $("spillDisk").textContent = "—";  // filled from the /api/compat spill probe
+  const explicit = ["XEN_KV_SPILL_DIR","XEN_KV_SPILL_GIB","XEN_SPILL_ASYNC","XEN_SPILL_BATCH",
+                    "XEN_SPILL_STAGE_MIB","XEN_SPILL_BOUNCE_MIB"].filter(e=>e in ov);
+  $("spillSrc").textContent = (explicit.length
+    ? "explicit: " + explicit.map(e=>e.replace("XEN_","")).join(", ")
+    : "all unset = engine defaults")
+    + " — the b-line serve scripts set async/batch/stage automatically when spill is on";
+  const known = new Set(FLAGS.map(f=>f.env));
+  const missing = ["XEN_KV_SPILL_DIR","XEN_KV_SPILL_GIB","XEN_SPILL_ASYNC","XEN_SPILL_BATCH",
+                   "XEN_SPILL_STAGE_MIB","XEN_SPILL_BOUNCE_MIB"].filter(e=>!known.has(e));
+  $("spillMeta").textContent = missing.length ? "not in catalogue: " + missing.join(", ") : "";
+}
+
+function renderSpillDisk(sp){
+  const el = $("spillDisk");
+  if (!el) return;
+  if (!sp || !sp.enabled) { el.textContent = "off (no spill dir)"; return; }
+  el.textContent = sp.disk_free_gb != null
+    ? sp.disk_free_gb + " GiB free (" + (sp.exists ? "spill dir fs" : "nearest parent fs") + ")"
+    : "unknown";
 }
 
 // ---------------------------------------------------------------- actions
