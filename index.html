@@ -343,7 +343,7 @@ pre{margin:0; background:var(--bg); border:1px solid var(--border); border-radiu
     </div>
 
     <div class="panel">
-      <h2>Flags <span id="flagCount" style="float:right;font-weight:400;text-transform:none"></span></h2>
+      <h2>Flags <button class="h2btn" style="float:right" onclick="refreshFlags()" title="Regenerate the catalogue from the installed engine docs">↻</button><span id="flagFresh" style="float:right;font-weight:400;text-transform:none"></span><span id="flagCount" style="float:right;font-weight:400;text-transform:none"></span></h2>
       <div class="flags-tabs-bar" id="flagsTabsBar"></div>
       <input class="flags-search" id="flagSearch" placeholder="filter flags…" oninput="renderFlags()">
       <div class="core-group" id="coreTab" style="display:none">
@@ -916,7 +916,17 @@ async function loadFlags(){
   const d = await api("/api/flags");
   FLAGS = d.flags || [];
   OVERRIDES = d.overrides || {};
+  window._flagsFresh = d.fresh;
+  window._flagsCli = d.cli_count || 0;
   renderFlags();
+}
+async function refreshFlags(){
+  const d = await api("/api/flags/refresh", {});
+  if (d.ok) {
+    FLAGS = d.flags || []; OVERRIDES = d.overrides || {};
+    window._flagsFresh = true; window._flagsCli = (d.cli_flags || []).length;
+    renderFlags(); toast("flags refreshed", d.source || "");
+  } else toast("refresh failed", d.message, true);
 }
 function flagRowHtml(f){
   const owned = SETTINGS_ENVS.has(f.env);
@@ -928,7 +938,7 @@ function flagRowHtml(f){
          ${f.options.map(o=>`<option ${o===val?"selected":""}>${o}</option>`).join("")}
          <option value="">(unset)</option></select>`
     : `<input class="flag-val" type="text" value="${val ?? ""}" ${owned?"disabled":""}
-         placeholder="${f.default}" onchange="setFlag('${f.env}', this.value)">`;
+         placeholder="${f.default_known === false ? "(unknown)" : f.default}" onchange="setFlag('${f.env}', this.value)">`;
   return `<div class="flag-row ${on?"on":""} ${owned?"owned":""}">
     <input type="checkbox" ${on?"checked":""} ${owned?"disabled":""} onchange="setFlag('${f.env}', this.checked ? '${f.default}' : '')">
     <span class="flag-name" title="${f.flag}">${f.env}</span>
@@ -940,6 +950,8 @@ function flagRowHtml(f){
 function flagActive(f){ return (f.env in OVERRIDES) && !SETTINGS_ENVS.has(f.env); }
 function flagSort(a, b){ return (flagActive(b)?1:0) - (flagActive(a)?1:0); }
 function renderFlags(){
+  const fr = $("flagFresh");
+  if (fr) fr.textContent = (window._flagsFresh ? "fresh" : "stale") + " · " + (window._flagsCli || 0) + " cli";
   const q = ($("flagSearch").value || "").trim().toLowerCase();
   const specMatch = q && ("drafter path drafter_path XEN_DRAFTER_MODEL".toLowerCase().includes(q));
   $("specSettings").style.display =
@@ -990,6 +1002,13 @@ function renderFlags(){
   const list = FLAGS.filter(f=>(FLAG_TAB[f.env]||"advanced")===CURRENT_TAB).sort(flagSort);
   $("flagCount").textContent = `${list.length} / ${FLAGS.length}`;
   $("flagList").innerHTML = list.map(flagRowHtml).join("") || `<div class="note">no flags in this tab</div>`;
+  // Overrides for parameters absent from the catalogue: kept, still applied,
+  // and kept accessible here (editable/deletable) instead of vanishing.
+  const known = new Set(FLAGS.map(f=>f.env));
+  const orphans = Object.entries(OVERRIDES).filter(([k])=>!known.has(k) && !SETTINGS_ENVS.has(k));
+  if (orphans.length) $("flagList").innerHTML +=
+    `<div class="core-group"><div class="glabel">not in catalogue · ${orphans.length} (kept, still applied)</div>` +
+    orphans.map(([k])=>flagRowHtml({env:k, default:"", flag:"", help:"(not in the documentation)", options:[], type:"text", section:"orphans", default_known:true})).join("") + `</div>`;
 }
 async function setFlag(env, value){
   _launchCleared = false;

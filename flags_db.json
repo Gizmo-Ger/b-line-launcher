@@ -1,6 +1,8 @@
 {
  "source": "~/b-line/docs/server-env.md",
- "count": 115,
+ "cli_source": "~/b-line/tools/server/options.cpp",
+ "generated": "2026-12-15T14:30:21Z",
+ "count": 196,
  "flags": [
   {
    "env": "XEN_MODEL",
@@ -9,7 +11,9 @@
    "help": "The checkpoint folder to serve: weights, tokenizer.json, generation_config.json.\n\nIts architecture (qwen38, qwen35, llama, flint) decides which settings apply. The others are hidden.\n\nTip: press m to pick a checkpoint.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MODELS_DIR",
@@ -18,19 +22,23 @@
    "help": "The folder the launcher scans for checkpoints: the m list and the drafter lists.\n\nempty  the project's models/ folder\n\nNote: only the launcher reads it, and the server never does. scripts/download-model.sh downloads there too when it is exported in the environment (MODELS_DIR wins over it).",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_HOST",
-   "default": "0.0.0.0",
+   "default": "127.0.0.1",
    "flag": "--host",
-   "help": "Who can reach the API.\n\n0.0.0.0  any machine on your network\n127.0.0.1  this computer only",
+   "help": "Who can reach the API.\n\n127.0.0.1  this computer only (the default)\n0.0.0.0  any machine on your network; the server refuses to start with it (or any non-loopback address) unless an API key file is set (--api-key-file) or XEN_ALLOW_INSECURE_BIND=1 / --allow-insecure-bind says the open bind is meant",
    "options": [
-    "0.0.0.0",
-    "127.0.0.1"
+    "127.0.0.1",
+    "0.0.0.0"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PORT",
@@ -39,16 +47,20 @@
    "help": "Port of the OpenAI-compatible API: http://HOST:PORT/v1.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_SERVED_NAME",
    "default": "xenithium",
    "flag": "--served-model-name",
-   "help": "The model name clients send and see: /v1/models and the \"model\" field of a request.\n\nempty  the checkpoint's folder name\n\nNote: a request that names another model gets HTTP 404.",
+   "help": "The model name clients send and see: /v1/models and the \"model\" field of a request.\n\nempty  the checkpoint's folder name\n\nNote: a request that names another model gets HTTP 404. Tip: when sharing one OpenAI-compatible gateway across several servers or models, set XEN_SERVED_NAME (in the env, server.env, or ~/.local/share/bline/copies.env) to the exact model ID the gateway routes; pass --model-alias a,b to accept extra aliases.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_CHAT_TEMPLATE",
@@ -61,16 +73,31 @@
     "jinja"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_SLOTS",
    "default": "4",
    "flag": "--slots",
-   "help": "How many requests are decoded at the same time. More requests wait in the queue.\n\nGives: + tokens per second in all when several requests run at once.\nTakes: - speed of each single stream (the streams share every step).\nKV context: on qwen35 / llama / flint every slot keeps its own state in VRAM, so more slots leave a smaller pool. On qwen38 the pool grows with the slots, up to 4 contexts.\n\nLimits: qwen38 and qwen35 up to 16, llama and flint up to 8. qwen38 on four cards takes up to 64; each slot above 16 takes about 0.05 GiB of VRAM per card.",
+   "help": "How many requests are decoded at the same time. More requests wait in the queue.\n\nGives: + tokens per second in all when several requests run at once.\nTakes: - speed of each single stream (the streams share every step).\nKV context: on qwen35 / llama / flint every slot keeps its own state in VRAM, so more slots leave a smaller pool. On qwen38 the pool grows with the slots, up to 4 contexts.\n\nLimits: qwen38 and qwen35 up to 16, llama and flint up to 8. qwen38 on four cards takes up to 64; each slot above 16 takes about 0.05 GiB of VRAM per card. Opt-in, qwen38 on one or two cards: 17 to 32 with XEN_SLOTS_WIDE=1 and XEN_STEP_ROWS=32 (more in all, slower for each user, about 0.1 GiB per extra slot on one card and 0.05 on two): [below](#opt-in-17-to-32-slots-on-one-or-two-cards-xen_slots_wide).",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_SLOTS_WIDE",
+   "default": "empty",
+   "flag": "",
+   "help": "More total throughput above 16 users; each user is slower. qwen38 on one or two cards, opt-in, off by default: allows XEN_SLOTS 17 to 32 (the limit stays 16 without it; four cards take 64 either way). Needs XEN_STEP_ROWS=32. 1 on, 0, empty or unset off; any other value is refused, and only when XEN_SLOTS is above 16 on one or two cards (otherwise the variable is not read). More speed in all with many users, slower for each user above 16 streams: [Opt-in: 17 to 32 slots](#opt-in-17-to-32-slots-on-one-or-two-cards-xen_slots_wide).",
+   "options": [],
+   "type": "text",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_CONTEXT",
@@ -79,7 +106,20 @@
    "help": "The longest conversation ONE request may reach, prompt plus answer. It is the API's max_model_len.\n\nA limit, not a reservation: all slots share the KV pool, and a request takes KV only as it grows.\n\nPast the trained length (262,144 on qwen35 / qwen38, 524,288 on Nanbeige) the engine turns on YaRN by itself, with the smallest factor that reaches the limit: 524,288 on a 262,144 model = factor 2.00.\n&bull; qwen35, qwen38 and Nanbeige: each request gets its own factor (XEN_YARN_TIERS), so short requests keep the trained numerics.\n&bull; flint needs no YaRN.\n\nLimits: up to 1,048,576 tokens. The load refuses a limit whose KV for one request does not fit the cards, and names the largest that does.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_MAX_OUTPUT_TOKENS",
+   "default": "0",
+   "flag": "--max-output-tokens",
+   "help": "Per-request cap on generated tokens, including reasoning. 0 disables the cap. Applies to Chat Completions, Responses and Completions. Requests that explicitly exceed it get HTTP 400. Omitted limits use the endpoint default bounded by the cap. The context limit still applies. Chat Completions that reach the cap report finish_reason: \"length\", including when a tool call is cut short. When enabled, GET /v1/models and GET /v1/models/{id} report max_output_tokens. For example, set XEN_MAX_OUTPUT_TOKENS=65536.",
+   "options": [],
+   "type": "number",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_POOL_TOKENS",
@@ -88,7 +128,9 @@
    "help": "The size of the KV pool: one block of KV memory shared by all slots, so a long conversation can use the room the others leave free.\n\nauto  sized for the model (below)\na number  that many tokens, at least one max context\n\nWhat auto gives:\n&bull; qwen35 / llama / flint: all the VRAM left after loading, at most slots x max context\n&bull; qwen38, every expert in VRAM (TP4): all the VRAM left after loading, at most slots x max context\n&bull; qwen38, some experts cold (TP1 / TP2): the experts get the VRAM; the pool is min(slots, 4) contexts of at most the trained length, at least one max context\n\nGives (a larger number): + room for long conversations running side by side.\nTakes (a larger number): - VRAM. On qwen38 TP1 / TP2 it comes out of the hot experts, so decode and prompt reading slow down.\nNote: when the pool runs out, the newest stream pauses and recomputes later. Nothing is lost.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_LEND",
@@ -100,7 +142,9 @@
     "off"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_LEND_KEEP",
@@ -109,7 +153,9 @@
    "help": "With KV lending: tokens of KV kept free below the lent pages. Each time a conversation grows past it, more of what the pages hold is given back.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_LEND_PARK_S",
@@ -118,7 +164,9 @@
    "help": "qwen38 with KV lending: a finished conversation kept by the prefix cache that blocks lent experts is dropped after this many seconds. The idle server then lends its VRAM to experts again.\n\n0  keep it until the memory is needed\n\nGives: + hot experts (speed) for the requests that come next.\nTakes: - that conversation's cache: its next turn reads its whole prompt again \u2014 a cold re-read, far slower than a cache hit, so the first turn after a long pause is slow to its first token.\n\nNote: the default (3600 s) keeps a cached conversation through a normal pause between prompts. For an interactive server set it higher, or 0 to keep every cached conversation until the memory is actually needed.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_LEND_PRESSURE",
@@ -131,7 +179,9 @@
     "idle"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_LEND_GRACE_S",
@@ -140,7 +190,9 @@
    "help": "qwen38, lending pressure idle: how long a cached conversation is safe from being dropped for the experts.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_EXPERT_EXCHANGE",
@@ -152,7 +204,9 @@
     "off"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV",
@@ -166,7 +220,9 @@
     "int8-v4h"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_KV_SPLIT",
@@ -178,7 +234,9 @@
     "tokens"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_HOT",
@@ -190,7 +248,9 @@
     "empty"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_HOT_RANK",
@@ -202,7 +262,20 @@
     "empty"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_PLE_DIR",
+   "default": "empty",
+   "flag": "--ple-dir",
+   "help": "qwen38: a folder holding copies of the checkpoint's safetensors files that contain the n-gram (PLE) table. The table is read from there in place, a few rows per token, and never loaded.\n\nempty  the model's own folder\na folder  those files from there (for example on an SSD when the model sits on a slower drive)\n\nGives: + prompt reading and decode speed when the model's drive is slow at random reads.\nTakes: - disk space for the copies (Qwen4-35B-A3B FP8: 21 GB in 11 files).\nOutput: the same.",
+   "options": [],
+   "type": "text",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU",
@@ -216,7 +289,9 @@
     "avx2"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_THREADS",
@@ -225,7 +300,9 @@
    "help": "Threads per card for the CPU path. Each card has its own pool.\n\nTip: 8 + 8 fills a 16-core CPU. Use fewer on a smaller one: 6 on 12 cores.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_CORES",
@@ -237,7 +314,9 @@
     "-1"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_PCT",
@@ -246,7 +325,9 @@
    "help": "How many of each layer's cold experts belong to the CPU, as a fixed set chosen at start-up. The cards read the rest over PCIe at the same time.\n\nGives (higher): + work taken off the PCIe link.\nTakes (higher): - CPU time per step; at 100 the PCIe link sits idle while the CPU is the bottleneck.\nTip: 70 is a good start.\nOutput: a fixed set keeps a prompt's output the same alone and under load.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_MIN_COLD",
@@ -255,7 +336,9 @@
    "help": "A sequence hands its CPU experts over only when it uses at least this many of them in a layer.\n\nWhy: one cold expert per layer is read by the card while it computes the in-memory ones, about as fast as the CPU would be.\nOutput: counted per sequence, so other requests never change a prompt's output.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_MIN_ROWS",
@@ -264,7 +347,9 @@
    "help": "Decode steps with fewer rows than this keep all cold experts on the cards.\n\nOutput: above 1, a prompt's output can change with the load.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MOE_CPU_TIMEOUT_MS",
@@ -273,7 +358,9 @@
    "help": "How long a card waits for the CPU per layer.\n\nIf the CPU does not answer in time (an overloaded host), the card computes those experts itself and the CPU path switches off until the next start.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_RESERVE",
@@ -282,7 +369,9 @@
    "help": "GiB of VRAM kept free on each card after loading.\n\nGives: + room for other programs that need GPU memory, and for the driver.\nTakes: - hot experts on qwen38 (slower decode and prompts), - auto KV pool on qwen35 / llama / flint.\n\nTip: raise it if something else needs GPU memory.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_GRAPHS",
@@ -291,7 +380,9 @@
    "help": "qwen38 / flint: replays pre-recorded GPU step graphs instead of launching each kernel separately.\n\non  replay the graphs\noff  plain launches (for debugging)\n\nGives: + decode speed (less launch overhead per step).\nTakes: - load time and a little VRAM for the recorded graphs.\nOutput: identical.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_CHUNK",
@@ -300,7 +391,9 @@
    "help": "How many prompt tokens are processed in one go.\n\n0  the model's default: qwen38 4,096, qwen35 / llama / flint 2,048\n\nGives (bigger): + prompt reading speed on long prompts.\nTakes (bigger): - VRAM for the prompt buffers.\nKV context (qwen35): the buffers come out of the auto KV pool: against 2,048, a chunk of 4,096 holds a few percent fewer tokens, 8,192 about a tenth fewer, 16,384 over a quarter fewer.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_STALL_MS",
@@ -309,7 +402,9 @@
    "help": "While other streams are generating, a new long prompt is read in pieces of about this many ms. The running streams then pause at most about that long per token.\n\n100  short pauses\n0  whole chunks: the longest pauses, the fastest first token\n\nGives (lower, above 0): + smoothness of the running streams.\nTakes (lower, above 0): - time to first token of the new request.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_MOE",
@@ -324,7 +419,9 @@
     "w8a16"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_DENSE",
@@ -337,7 +434,9 @@
     "w8a8"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DECODE_MOE",
@@ -351,7 +450,9 @@
     "w8a16"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_GDN_W4",
@@ -364,16 +465,20 @@
     "int4-qkvz"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VISION",
    "default": "0",
    "flag": "--vision",
-   "help": "qwen38 and the 27B: lets requests include images. PNG / JPEG as data: URLs, or http(s) links the server downloads, in image_url or input_image parts.\n\non  load the model's image encoder\noff  text only: image parts are refused\n\nGives: + image (and video) input.\nTakes: - VRAM: 0.7 GiB per card at the default image size. qwen38 takes it from the hot experts, the 27B from the auto KV pool.",
+   "help": "qwen38 and the 27B: lets requests include images. PNG / JPEG as data: URLs, or http(s) links the server downloads, in image_url or input_image parts; other formats ffmpeg reads (WebP, GIF, BMP, TIFF, ...) go through the same ffmpeg when one is installed (XEN_VISION_FFMPEG).\n\non  load the model's image encoder\noff  text only: image parts are refused\n\nGives: + image (and video) input.\nTakes: - VRAM: 0.7 GiB per card at the default image size. qwen38 takes it from the hot experts, the 27B from the auto KV pool.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VISION_MAX_PIXELS",
@@ -382,7 +487,9 @@
    "help": "Larger images are scaled down to at most this many pixels before encoding.\n\n1048576  ~1,024 prompt tokens per image; reads fine print\n\nGives (larger): + detail the model can read in an image.\nTakes (larger): - prompt tokens and time to first token per image, - VRAM for the image encoder: 0.7 GiB per card at 1,048,576, 1.5 GiB at 4,194,304 (on the 27B from the auto KV pool).",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VISION_IMAGES",
@@ -391,7 +498,9 @@
    "help": "How many images of the largest size stay encoded on the cards at once. A repeated image is not encoded again.\n\nGives (more): + time to first token when images repeat across requests.\nTakes (more): - VRAM: each takes ~5 MiB (qwen38) or ~10 MiB (27B) per card at the default size.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MEDIA_URLS",
@@ -400,7 +509,9 @@
    "help": "With image input on: requests may link images by http:// or https:// URL, and the server downloads them.\n\non  links allowed\noff  only data: URLs (the image inside the request)\n\nNeeds: https goes through the system's OpenSSL 3. Without it https links are off.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MEDIA_DOMAINS",
@@ -409,7 +520,9 @@
    "help": "Host names the server may download images from, comma-separated: upload.wikimedia.org,example.com. Checked on every redirect too.\n\nempty  any host\n\nCareful: with any host, anyone who can reach the server can make it fetch any URL.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MEDIA_TIMEOUT",
@@ -418,19 +531,23 @@
    "help": "Seconds one image download may take: connect, redirects and body. A slower link gets HTTP 400.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VISION_FFMPEG",
    "default": "ffmpeg",
    "flag": "--vision-ffmpeg",
-   "help": "With image input on: requests may also include videos (video_url parts: mp4, webm, mov, ... as data: or http(s) URLs). This ffmpeg program decodes them.\n\nffmpeg  the one on PATH, else the first of /usr/bin, /usr/local/bin, /opt/ffmpeg/bin, /snap/bin, ~/bin, ~/.local/bin, ~/.hermes/tools/*/bin\nempty  videos are refused; so is a program that is not found (the log says why)\n\nNeeds: ffprobe beside it or on PATH.",
+   "help": "With image input on: requests may also include videos (video_url parts: mp4, webm, mov, ... as data: or http(s) URLs). This ffmpeg program decodes them, and images in formats the native decoders do not read (WebP, GIF, BMP, ...).\n\nffmpeg  the one on PATH, else the first of /usr/bin, /usr/local/bin, /opt/ffmpeg/bin, /snap/bin, ~/bin, ~/.local/bin, ~/.hermes/tools/*/bin\nempty  videos are refused; so is a program that is not found (the log says why)\n\nNeeds: ffprobe beside it or on PATH.",
    "options": [
     "ffmpeg",
     "empty"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VIDEO_MAX_PIXELS",
@@ -439,7 +556,9 @@
    "help": "Pixel budget of one video over all its sampled frames. Longer videos get smaller frames.\n\n25165824  the model's default: at most ~12,300 prompt tokens per video\n\nNote: each frame also stays under the image size cap.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_VIDEO_FPS",
@@ -448,7 +567,9 @@
    "help": "Frames taken per second of video: at least 4 and at most 768 per video. Two frames become one picture of tokens.\n\n2  the model's default\n\nTip: lower = fewer tokens and a faster first token.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_COLD_STAGE",
@@ -457,7 +578,9 @@
    "help": "qwen38: VRAM for this many expert blobs per card, used to copy cold experts once per long prompt instead of reading them over PCIe again and again. Taken only when some experts stay in host RAM (nothing on four cards, where every expert fits).\n\n0  off\n16 / 32 / 64  less VRAM; long prompts slower when many experts are cold\n128  enough for 4,096-token chunks\n\nGives: + prompt reading speed when many experts are cold: the more experts live in host RAM, the more 128 gains over 16-64; nothing when nearly all fit.\nTakes: - this many experts' worth of VRAM per card (128: 0.16 GiB on two cards) out of the experts kept in VRAM: a little decode speed.\nOutput: identical.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_FETCH",
@@ -466,7 +589,9 @@
    "help": "qwen38 on two cards with experts that do not all fit in VRAM: VRAM for this many experts per layer, three times per card. While a long prompt (4,096 tokens and more in one go) is read, each layer's most-used experts that live in host memory are copied to the card in the background while the layers before it compute, so the prompt's experts wait less on PCIe.\n\n0  off: the prompt reads those experts over PCIe in place\n96  enough for 4,096-token chunks (XEN_PREFILL_CHUNK 0 / 4096)\n160  for 8,192-token chunks\n\nWorth turning on when many experts are cold and prompts are long (agents, documents): it adds to what XEN_PREFILL_COLD_STAGE gives.\n\nGives: + prompt reading speed on long prompts (32K tokens and more), much more with XEN_PREFILL_CHUNK=8192 and 160.\nTakes: - 3 x this many experts' worth of VRAM per card (160: 480 experts, 0.6 GiB) out of the experts kept in VRAM: - decode speed (most with several streams), - short prompts; 8,192-token chunks take 2.1 GiB more per card on top.\nOutput: identical. Nothing to do on four cards (every expert in VRAM), on one card or with the MoE CPU path.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_GRAPHS",
@@ -475,7 +600,9 @@
    "help": "qwen38: a short prompt (under 128 tokens in one go, e.g. the next turn of a cached conversation) is read by replaying a recorded copy of its work on each card instead of starting it piece by piece. A prompt length is recorded the second time it comes (in any conversation; how long the conversation already is counts only in steps: up to 2K, 64K, then every 64K), and up to 32 are kept.\n\n0  off\n1  on\n\nGives: + 1-2 ms per short prompt on two or four cards (2-5 %; nothing on one card).\nTakes: - 10-60 ms once per recorded length (the call that records it); it pays back only when the same lengths come again and again (benchmarks, fixed-size requests).\nOutput: identical.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_PART_MS",
@@ -484,7 +611,9 @@
    "help": "Splits a long prompt's processing into parts of about this many ms, with a generation step for the other streams in between, so running streams stay smooth.\n\n-1  the model's default (12-90 ms)\n0  no parts\n\nGives (shorter parts): + smoothness and speed of the running streams.\nTakes (shorter parts): - time to first token of the new request, growing with the number of running streams.\nOutput: identical.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_MERGE",
@@ -493,7 +622,9 @@
    "help": "qwen35: short prompts that are waiting together are read in one call instead of one call each. Most of a short call's time does not depend on its length, so a burst of new requests gets its first tokens sooner.\n\n1  a call per prompt\n4  up to 4 prompts per call\n8  up to 8\n16  up to 16\n\nGives: + tokens per second in all and + mean time to first token when many short requests arrive at once.\nTakes: - time to first token of the earliest prompts of a small burst: the prompts of a shared call get their first token together.\nOutput: identical. Each prompt's rows are computed as in its own call.\nNote: only prompts of 33 to 511 tokens share a call, up to 1,023 rows in all.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_TEMPERATURE",
@@ -506,7 +637,9 @@
     "0.3"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_TOP_P",
@@ -518,7 +651,9 @@
     "1"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_TOP_K",
@@ -530,7 +665,9 @@
     "0"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MIN_P",
@@ -539,7 +676,9 @@
    "help": "Requests without their own min_p drop tokens less likely than this fraction of the most likely one.\n\nempty  the model's (0: off)",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PRESENCE_PENALTY",
@@ -548,7 +687,9 @@
    "help": "Requests without their own presence_penalty are pushed away from tokens they already wrote (positive: fewer repeats, more new words; negative: the opposite).\n\nempty / 0  off\n\nTakes: - a little decode speed: penalised requests sample from the whole vocabulary on the CPU.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_REPETITION_PENALTY",
@@ -560,7 +701,9 @@
     "1.05"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_SAMPLE_THREADS",
@@ -569,7 +712,9 @@
    "help": "CPU threads that pick the next tokens (temperature, penalties, JSON output rules) for the streams of a step.\n\n1  one stream at a time",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MTP",
@@ -578,7 +723,9 @@
    "help": "qwen38: the MTP drafter checkpoint for speculative decoding. It guesses several tokens and the model checks them in one step.\n\nempty  off\n\nGives: + decode speed at 1-2 streams.\nTakes: - decode speed from about 4 streams (the checks crowd the step), - VRAM: about 0.7 GiB per card, taken from the hot experts.\nOutput: the same.\nTip: best for 1-2 streams.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MTP_DEPTH",
@@ -587,7 +734,9 @@
    "help": "How many tokens the MTP drafter guesses per step for a single stream (1-3; Qwen3.8-27B: 1-6).\n\nGives (more): + tokens per step when the guesses land.\nTakes (more): - time per step.\nNote: with adaptive depth on, this is its upper limit.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER",
@@ -596,7 +745,9 @@
    "help": "Speculative decoding: a drafter guesses the next tokens and the model checks them in one step.\n\non  the checkpoint's own MTP layer (qwen35), or the drafter named in XEN_DRAFTER_MODEL\noff  one token per step\n\nGives: + decode speed, most with few streams and long contexts.\nTakes: - VRAM for the drafter.\nKV context (qwen35): the MTP layer keeps its own KV for every token, so the pool holds fewer tokens.\nOutput: the same.\nNote: flint has no MTP layer and needs XEN_DRAFTER_MODEL.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_MODEL",
@@ -605,7 +756,9 @@
    "help": "A separate block drafter (DFlash 2 or DSpine) instead of the MTP drafter. It guesses up to 7 tokens per step, DSpine b16 up to 15.\n\nempty  the MTP drafter\n\n&bull; qwen35 with DFlash 2 (qwen38-27b-dflash2): faster than the MTP layer on every kind of text, most on maths.\n&bull; A DFlash 2 drafter with GPTQ int4 Linears (sym, group 128, no act order) loads as it is: its int4 matrices stay int4, the others are dequantised at load.\n&bull; qwen35 with DSpine (qwen38-27b-dspine-b16, 16-token blocks): with XEN_SEG_ROWS 16 one stream drafts the whole block. The shipped 27B settings use it. It reads the target's output head: a bf16 head, or an int4-only GPTQ head (swift15-27b-int4-baked), dequantised a chunk at a time at load.\n&bull; flint (flint-dflash2, its only drafter): a clear gain at 1-2 streams, none from about 4.\n&bull; qwen38 (qwen38-flash-next-dflash2, replaces XEN_MTP): ahead on reasoning-heavy requests, behind MTP on plain chat.\n\nGives: + decode speed (more tokens accepted per step than the MTP drafter).\nTakes: - VRAM per card, for the drafter and for its context in every slot: the 27B at 16 slots about 2.0 GiB with DFlash 2 and 3.6 GiB with DSpine; flint about 1 GiB; qwen38 about 0.5 GiB.\nKV context (qwen35 / flint): the drafter's VRAM comes out of the auto KV pool.\nOutput: the same.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_ADAPTIVE_DEPTH",
@@ -614,7 +767,9 @@
    "help": "Speculative decoding picks how many tokens to guess per step from how well the recent guesses landed and how long steps take.\n\non  adapt\noff  a fixed depth\n\nGives: + decode speed at one stream with sampling.\nTakes: - nothing.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_LORA_ADAPTER",
@@ -623,7 +778,9 @@
    "help": "A PEFT LoRA adapter (a folder with adapter_model.safetensors + adapter_config.json) added to the served model at load: its low-rank deltas run beside the checkpoint's own matrices, on every request.\n\nempty  no adapter: nothing is read or booked for it, the server runs exactly as without the setting\n\n&bull; qwen35 (the dense 27B) and llama. flint and qwen38 refuse it.\n&bull; Plain LoRA on the attention layers' q / k / v / o and the MLP's gate / up / down. Anything else in the adapter (DoRA, rsLoRA, trained biases or embeddings, a rank or scale per module, another module) is refused at start, by name.\n&bull; One adapter per server. Serving the base model again takes a restart without it.\n&bull; The adapter must be trained on the checkpoint's own base model; the load line names the base it was trained on.\n\nGives: a fine-tune of the served model without re-quantising it.\nTakes (the 27B, a rank-32 adapter on all seven projections): - decode speed: about an eighth slower. - prompt reading speed: about a quarter slower on one card, a third on two. - VRAM per card: about 0.7 GiB on one card, 0.3 GiB on two.\nKV context: the adapter's VRAM comes out of the auto KV pool.\nOutput: changes (the adapted model's replies). The drafters stay the base model's: every reply is still exactly the adapted model's, fewer guesses may land.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_UNEQUAL_SEGMENTS",
@@ -632,7 +789,9 @@
    "help": "Several streams: each stream gets its own number of guesses per step, instead of one count for all. The streams whose guesses land best guess; the rest run one token in the same step.\n\non  a count per stream\noff  one count for all\n\nGives: + tokens per second with many streams (most at 9-14 of 16 slots): free rows of a step go to the streams that guess best.\nTakes: - nothing.\nApplies: qwen38 with DFlash, and the dense 27B with its drafter.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_LOOKUP",
@@ -641,7 +800,9 @@
    "help": "On steps where it has recently guessed better than the drafter, the guesses come from the request's own text (what followed the last time its latest N tokens appeared) and the drafter is skipped.\n\n0  off\n4  N = 4 tokens, the default\n\nGives: + decode speed when the reply copies from the prompt (rewriting a file, quoting).\nTakes: - nothing on other text.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_CONF_ROWS",
@@ -650,7 +811,9 @@
    "help": "Several streams that each guess 3 tokens per step (13-16 of 16 slots, 7-8): each step checks all guesses only for the streams whose guesses the drafter is surest of; the rest check their first guess only. The step picks among a few fixed layouts (about half the streams 4 rows, the rest 2), and the warm-up records their step graphs for contexts up to 64K tokens, so no step records one while serving.\n\n1  on, the default\n0  every stream checks all its guesses\n\nGives: + 2 % total tokens per second at 16 streams, + 3 % at 8 (four cards, the bench's sampled traffic): shorter steps for slightly fewer tokens per step.\nGives: + 2.8 % decode tokens per second a stream, + 1 % total, with 16 agents on 32K-token documents (update gap 34.7 -> 32.3 ms).\nTakes: - ~0.2 GiB of graph memory per card (114 step graphs at 16 slots) and ~4.5 s of warm-up. The memory comes from the step graphs recorded ahead for the longest contexts: with it on, steps past ~850K tokens record their graph on first use.\nApplies: qwen38 with the DFlash drafter alone, with XEN_UNEQUAL_SEGMENTS on; contexts up to 64K tokens (longer ones check all guesses).\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFT_VOCAB",
@@ -659,7 +822,9 @@
    "help": "The drafter only proposes the most common token ids (the first N plus the special tokens), which makes its guesses cheaper. The model still checks with its full vocabulary.\n\n0  the full vocabulary\n\nGives: + decode speed (a cheaper guessing pass).\nTakes: - guesses for rare tokens (98,304 ids cover nearly all text on qwen35), - VRAM on the 27B with the MTP drafter alone: its own copy of the output rows, 0.23 GiB per card at 98,304.\nNote: qwen38 needs a multiple of 64.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_DEFER",
@@ -668,7 +833,9 @@
    "help": "With a block drafter: on steps where the drafter does not guess (a busy server), its catch-up work is batched per slot instead of done every step.\n\n0  catch up every step\n\nGives: + decode speed with many streams (shorter steps).\nTakes: - nothing.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_CUT",
@@ -677,7 +844,9 @@
    "help": "With a block drafter, one stream: stop checking guesses once their confidence falls below this, so steps carry fewer rows.\n\n0  check every guess\n\nGives: + decode speed at one stream.\nTakes: - nothing.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_TREE",
@@ -686,7 +855,9 @@
    "help": "With a block drafter: guess a small tree of alternatives (up to this many guesses) instead of one line, and keep the longest branch the model agrees with. Greedy and sampled requests.\n\n0  one line of guesses (a chain)\n\nGives: + decode speed at few streams (more tokens accepted per step).\nTakes: - nothing: it runs only at the stream counts of XEN_DRAFTER_TREE_SEQS; more streams keep chains.\nQwen3.8-27B: any KV cache (int8, bf16 or int8-v4). With XEN_ATTN_SELECT, a conversation past the page count drafts chains, and so do the ones generating beside it.\nFlash-Next: any KV cache and context, from 2 streams (one stream keeps the line with XEN_DRAFTER_CUT, which is as fast there). Chains when the MTP layer drafts beside DFlash (XEN_DRAFTER_MTP_FROM).\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_TREE_SEQS",
@@ -695,7 +866,9 @@
    "help": "Use the draft trees (XEN_DRAFTER_TREE) while up to this many streams decode at once, each stream with its own tree.\n\n1  trees at one stream only\n\nGives: + decode speed at 2 streams on code and chat.\nTakes: - nothing at higher stream counts: they keep chains.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_TREE_NOISE",
@@ -708,22 +881,27 @@
     "off"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_STEP_ROWS",
    "default": "the model's (qwen35 `32`; qwen38 `16`, on four cards `64`)",
    "flag": "--step-rows",
-   "help": "The most rows one decode step runs over all streams. A row is one token being checked.\n\n0  the default: the model's. 32 on qwen35. qwen38: 64 on four cards, 16 on one or two\n64  qwen38 on four cards only: 9 and more streams guess deeper in one 64-row step\n32  6-16 streams guess deeper in one wider step\n16  narrow steps\n8  every step on the 8-row kernels; needs XEN_SLOTS 8 or fewer\n\nGives (wider): + tokens per second in all from about 6 streams. Few streams run the narrow steps either way.\nTakes (wider): - VRAM for the step's buffers (64: about 0.4 GiB more per card, so a slightly smaller KV pool).\nqwen38 on four cards: 1-5 streams run the 16-row steps, 6-8 streams the 32-row ones, 9 and more the 64-row ones.\nTip: 32 on four cards gives the KV pool that memory back; 9 and more streams then decode slower.\nOutput: the same.\nNote: llama and flint always run 8.",
+   "help": "The most rows one decode step runs over all streams. A row is one token being checked.\n\n0  the default: the model's. 32 on qwen35. qwen38: 64 on four cards, 16 on one or two\n128  qwen38 on four cards only (opt-in): 16 and more streams use 128-row steps so speculative decoding stays on up to 64 streams\n64  qwen38 on four cards only: 9 and more streams guess deeper in one 64-row step\n32  6-16 streams guess deeper in one wider step\n16  narrow steps\n8  every step on the 8-row kernels; needs XEN_SLOTS 8 or fewer\n\nGives (wider): + tokens per second in all from about 6 streams (128 keeps speculative decoding active at 64 streams and lets 16 streams draft deeper). Few streams run the narrow steps either way.\nTakes (wider): - VRAM for the step's buffers (64: about 0.4 GiB more per card; 128: extra per-card step buffers printed at start, slightly smaller KV pool).\nqwen38 on four cards: 1-5 streams run the 16-row steps, 6-8 streams the 32-row ones, 9-15 the 64-row ones, and 16 and more 64 rows (or 128 rows when 128 is set).\nTip: 32 on four cards gives the KV pool that memory back; 9 and more streams then decode slower.\nOutput: the same.\nNote: llama and flint always run 8.",
    "options": [
     "0",
+    "128",
     "64",
     "32",
     "16",
     "8"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_SEG_ROWS",
@@ -732,7 +910,9 @@
    "help": "The most rows ONE stream's check holds in a step.\n\n8  up to 7 guesses per stream: a drafter trained on 8-token blocks (DFlash 2)\n16  the default. Up to 15 guesses per stream: a drafter trained on 16-token blocks (DSpine b16)\n\nGives (16): + decode speed at one stream with a 16-token drafter.\nTakes (16): - VRAM: 24 MiB per slot and card, so the KV pool gets smaller (0.38 GiB at 16 slots). A 1M max context may no longer fit.\nNote: llama and flint always run 8.\nOutput: the same.\nTip: 16 is what lets XEN_DRAFT_DEPTHS and XEN_DRAFTER_WIDE draft up to 15 tokens.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFT_DEPTHS",
@@ -741,7 +921,9 @@
    "help": "Guesses per stream when 1, 2, 3, ... streams decode at once, comma-separated.\n\nempty  the engine's built-in table. 32-row steps: 7, 7, 4, 3, 3, 3, 3, 3, 2, 2 at 1-10 streams, then 1.\n15,7,4,3  one stream always checks 16 rows\n\nGives (deeper): + tokens per step when the guesses land.\nTakes (deeper): - time per step, wasted when they miss.\nLimits: up to 7 guesses with XEN_SEG_ROWS 8, 15 with 16. Streams x (guesses + 1) must fit XEN_STEP_ROWS. The Qwen3.8-27B's MTP drafter alone (no XEN_DRAFTER_MODEL) guesses at most 6; deeper entries run at 6.\nNote: the adaptive depth picks at or below these. flint runs 8-row steps: 7,3,1,1.\nOutput: the same.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_WIDE",
@@ -750,7 +932,9 @@
    "help": "DSpine with XEN_SEG_ROWS 16, one stream: after a step that kept this many of its guesses or more, guess the whole 16-token block instead of 8 rows. Easy runs (maths) then take bigger steps.\n\n0  the depth table only\n\nGives: + decode speed at one stream on predictable text (most on maths).\nTakes: - nothing on other text: the wide step runs only after a good one.\nOutput: the same.\nNote: the block is a tree of XEN_DRAFTER_TREE_WIDE guesses, or a chain when trees are off.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_TREE_WIDE",
@@ -759,7 +943,9 @@
    "help": "Guesses in the 16-row tree of XEN_DRAFTER_WIDE, up to 15.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_MTP_FROM",
@@ -768,7 +954,9 @@
    "help": "With a block drafter: also load the checkpoint's MTP layer, and let it draft once this many streams decode at once. Below that, the block drafter drafts.\n\n0  the block drafter only; the MTP layer is not loaded\n5  the MTP layer drafts from 5 streams\n9  the default. With DSpine: DSpine through 8 streams, the MTP layer at 9-16\n\nGives: + decode speed at the stream counts where one MTP pass is cheaper than a block-drafter pass (many streams, wide steps).\nTakes: - VRAM: the MTP layer takes about 0.5 GiB per card. - a little decode speed on the block drafter's steps, where the MTP layer still writes its KV.\nKV context: the MTP layer also keeps its own KV for every token, so the pool holds fewer tokens.\nOutput: the same.\nTip: with 8 slots, 0 behaves like 9 without loading the MTP layer.\n\nqwen38: both drafters load when XEN_MTP and XEN_DRAFTER_MODEL are both set and this is above 0. It pays with more than 16 slots and XEN_STEP_ROWS 64 (for example 13); with 16 slots DFlash alone is as fast.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFTER_INT4",
@@ -777,7 +965,9 @@
    "help": "Keeps the block drafter's large matrices as 4-bit instead of 8-bit numbers, rounded when the server loads.\n\non  4-bit\noff  8-bit\n\nGives: + decode speed (a cheaper guessing pass), + VRAM: about 0.35 GiB per card more for the auto KV pool.\nTakes: - nothing noticeable: it guesses as well as with 8 bits.\nOutput: the same.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_WIRE",
@@ -790,7 +980,9 @@
     "int8"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_WIRE",
@@ -803,7 +995,9 @@
     "fp32"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_YARN_TIERS",
@@ -815,7 +1009,9 @@
     "off"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_TP",
@@ -824,7 +1020,9 @@
    "help": "How many cards the model runs on.\n\n2  both cards; the cards exchange sums every layer\n1  one card (XEN_CARD); the other stays free for a second server\n\nGives (2): + decode speed, + prompt reading speed, + KV pool.\nTakes (2): - both cards.\nKV context: with one card the whole model sits on it, so far fewer KV tokens fit.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_CARD",
@@ -833,7 +1031,9 @@
    "help": "With one card (XEN_TP 1): which card the server runs on, 0 or 1.\n\nTip: two servers on different cards and ports serve two copies of the model.\nNote: each card count keeps its own settings in models/<id>.tp<N>.env. Changing this loads that file; s saves into it.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_Q38_TP",
@@ -842,7 +1042,9 @@
    "help": "qwen38: how many cards it runs on (kept apart from qwen35's setting).\n\n2  cards 0 and 1\n4  cards 0-3, every matrix and expert in quarters\n1  one card (XEN_Q38_CARD), every expert whole on it\n\nGives (4): + decode speed, + prompt reading speed, + KV pool: every expert fits in VRAM.\nTakes (4): - all four cards. No CPU expert path (nothing is cold).\nGives (1): + a free card for a second server.\nTakes (1): - decode and prompt reading speed (far fewer experts fit in VRAM), - KV pool.\nNote: each card count keeps its own settings in models/<id>.tp<N>.env. Changing this loads that file; s saves into it.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_Q38_CARD",
@@ -851,20 +1053,42 @@
    "help": "qwen38 with one card: which card it runs on, 0 or 1.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_EMU_CARD",
    "default": "off",
    "flag": "--emu-card",
-   "help": "Runs as another card on these B70s, for testing without it.\n\noff  the real cards\nb60  Arc Pro B60: 20 Xe cores, 24 GB\nb65  Arc Pro B65: 20 Xe cores, 32 GB\n\nWhat changes: the kernels plan for its cores, and every budget (KV pool, hot experts, context fit) sees its memory.\nWhat does not: the speed stays the B70's. A card cannot hand cores, bandwidth or clock to an emulation.",
+   "help": "Runs as another card on these B70s, for testing without it.\n\noff  the real cards\nb65  Arc Pro B65: 20 Xe cores, 32 GB\nb60  Arc Pro B60: 20 Xe cores, 24 GB\nb50  Arc Pro B50: 16 Xe cores, 16 GB\n\nWhat changes: the kernels plan for its cores, and every budget (KV pool, hot experts, context fit) sees its memory.\nWhat does not: the speed stays the B70's. A card cannot hand cores, bandwidth or clock to an emulation.",
    "options": [
     "off",
+    "b65",
     "b60",
-    "b65"
+    "b50"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_LAUNCH_PROFILE",
+   "default": "auto",
+   "flag": "--launch-profile",
+   "help": "The kernels' launch shapes for another card's Xe cores, on this card's memory (for testing).\n\nauto  from the card (or the XEN_EMU_CARD card)\nb70  32 Xe cores\nb65  20 Xe cores\nb60  20 Xe cores\nb50  16 Xe cores\n\nUnlike XEN_EMU_CARD it hides no memory, so a model that needs a B70's memory runs with a smaller card's shapes. A card with more cores than the card runs with is refused. The load log's profile: line names what was chosen.",
+   "options": [
+    "auto",
+    "b70",
+    "b65",
+    "b60",
+    "b50"
+   ],
+   "type": "select",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_W4_ITEMS",
@@ -873,7 +1097,9 @@
    "help": "qwen35: how the int4 matrix work is split across the GPU while generating.\n\n1024  larger work items\n512  smaller work items\n\nGives (1024): + decode speed (slightly).\nOutput: 512 and 1024 give slightly different bits.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_ATTN_SELECT",
@@ -882,7 +1108,9 @@
    "help": "qwen35, opt-in: in very long conversations, attend only to the most relevant 64-token pages (the first, the last 16 and the best-scoring rest) instead of all of them.\n\n0  attend to everything\n1024  the mildest: for conversations past 65K tokens\n512  past 32K tokens\n128  the strongest: past 8K tokens\n\nGives: + decode speed in long conversations, more the longer they are and the fewer pages are kept.\nTakes: - exactness: the output changes once a conversation passes that many pages (fewer pages = further from full attention). - draft trees: such a conversation drafts chains, and so do the ones generating beside it. - a little KV pool: every KV page also stores its key bounds.\nNote: a conversation within 1.25x of the page count gains nothing; a shorter one runs as with 0. Runs with XEN_DECODE_ATTN auto, exact or int8-fast.\nNeeds: an int8 or bf16 KV cache; it has no int8-v4 kernel and the server refuses it there. On int8-v4 the Qwen3.8-27B's trained page selection (XEN_TRAINED_QSA_DELTA_DIR) reads the 512 best four-token blocks instead.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_SELECT_HEADS",
@@ -894,7 +1122,9 @@
     "same"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_SELECT",
@@ -903,7 +1133,9 @@
    "help": "qwen35, opt-in: while a very long prompt is read, its rows attend only to the most relevant 64-token pages (the first, the last 16 and the best-scoring rest) instead of all of them. The prompt's last rows always read everything.\n\n0  read everything\n1024  the mildest: for prompts past 65K tokens\n512  past 32K tokens\n128  the strongest: past 8K tokens\n\nGives: + prompt reading speed on long prompts, more the longer they are and the fewer pages are kept.\nTakes: - exactness: the stored prompt differs from a fully read one once it passes that many pages, and a cached prefix keeps the way it was read. - a little KV pool: every KV page also stores its key bounds.\nNote: a prompt within 1.25x of the page count gains nothing; a shorter one is read as with 0. Runs with XEN_PREFILL_ATTN auto or exact, on every KV cache (int8-v4 included). Beside the trained page selection it is the faster way to read long prompts: 256 there, and the trained prompt reading (XEN_TRAINED_QSA_PREFILL_XMX) stays off.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DECODE_ATTN",
@@ -918,7 +1150,9 @@
     "int8-fast"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_ATTN",
@@ -934,7 +1168,9 @@
     "onednn"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DECODE_W4",
@@ -946,7 +1182,9 @@
     "a8"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_W4",
@@ -959,7 +1197,9 @@
     "exact"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_GEMM",
@@ -972,7 +1212,9 @@
     "esimd"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_ATTN_TAIL",
@@ -981,7 +1223,9 @@
    "help": "qwen35 / llama: how the prompt's attention splits its work over the context when a call does not fill whole waves of GPU work-groups.\n\n2  as 1, and a short call (under ~640 rows on two cards: a short resumed turn, a tool result) splits every work-group\n1  only the work-groups past a long call's last full wave are split\n0  no splits\n\nGives (2): + speed of short prompt calls in long conversations (a faster first token on resumed turns).\nTakes (2): - nothing: a short call's sums depend on the call's size, so with 1 or 2 the prefix cache continues a prompt only from a multiple of the prefill chunk (the cold read's own calls follow; up to XEN_PREFILL_CHUNK - 1 tokens more to read than at 0).\nGives (1): + prompt reading speed on long calls.\nTakes (1): - nothing: rows keep their bits at every call size below a wave (the prefix cache aligns as with 2: a long call's last wave splits).",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_GEMM_ROWS",
@@ -990,7 +1234,9 @@
    "help": "Dense 27B with the oneDNN prefill library: the rows per call from which the wide matrices use it. A prompt of 512+ tokens runs as two half calls.\n\n1024  prompts of 2,048+ tokens (the default)\n512  also 1,024-token prompts\n256  also 512-token prompts\n128  also 128-384-token prompts\n\nGives (lower): + prompt reading speed for those shorter prompts, while KV lending keeps the layouts (XEN_KV_LEND).\nTakes (lower): - the same prompts get slower instead when a full KV pool takes the layouts back. - a small numerics change: shorter prompts take the library's rounding.\nTip: your choice.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_SHORT",
@@ -999,7 +1245,9 @@
    "help": "qwen35: a prompt call of at most N rows (a short resumed turn, a tool result's tail) runs its int4 GEMMs on the generation kernels. The prompt kernels have a larger fixed cost per call.\n\n32  calls of 1-32 rows\n16  calls of 1-16 rows\n0  off: every call on the prompt kernels\n\nGives: + speed of short prompt calls (a faster first token on resumed turns).\nTakes: - sameness of numerics: those rows take the generation path's (int4 x bf16 instead of int8 activations).",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_A8_KEEP",
@@ -1008,7 +1256,9 @@
    "help": "qwen35 with a8 prefill: the matrices that stay at full activation precision, joined by +.\n\nempty  all int8\ngdn+attn  int8 only in the MLP\n\nGives (keeping more): + exactness: closer to the exact prompt path.\nTakes (keeping more): - prompt reading speed: part of a8's gain.\nNames: qkvz, out, gdn, qkv, o, attn, gu, down, mlp, all. FAMILY@L0-L1 picks a range of layers.",
    "options": [],
    "type": "text",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFILL_A8_BODY",
@@ -1021,7 +1271,9 @@
     "direct"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_LM_HEAD",
@@ -1035,7 +1287,9 @@
     "int4-rescore"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_LM_HEAD_TILES",
@@ -1044,7 +1298,9 @@
    "help": "qwen35 with int4-rescore: how many candidate tiles per card get rescored in int8.\n\nGives (more): + quality: closer to the int8 head, at the same speed.\nTakes (more): - nothing noticeable.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_DRAFT_HEAD",
@@ -1057,7 +1313,9 @@
     "int4"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFIX_CACHE",
@@ -1066,7 +1324,9 @@
    "help": "Remembers finished conversations, so the next turn with the same start (an agent session, a chat history) only reads what is new.\n\non  remember\noff  every prompt is read from the start\n\nGives: + time to first token on every later turn of a conversation. Several requests at once on one document read it once and share it.\nTakes: - host RAM for the snapshots (XEN_PREFIX_CACHE_GIB). - bit-exactness on Flash-Next: a reply continued from the cache can differ from one that read the same prompt from the start. Qwen3.8-27B: the same reply, bit for bit (a request alone); the cache continues from a multiple of 64 tokens, or of the prefill chunk while XEN_ATTN_TAIL is 1 or 2 or the library prefill GEMMs run (XEN_PREFILL_GEMM).\nKV context (27B): its staging buffers take 0.2 GiB of VRAM per card from the auto KV pool, 0.3 with DFlash 2, 0.5 with DSpine.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFIX_CACHE_GIB",
@@ -1075,7 +1335,9 @@
    "help": "Host RAM for the prefix cache's snapshots, shared by all cards.\n\nGives (more): + conversations remembered, so fewer prompts are read again from the start (it matters with many agents at once).\nTakes (more): - host RAM. One snapshot takes roughly 60-160 MiB, depending on the model and its drafter.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFIX_MARK_MIN",
@@ -1084,7 +1346,9 @@
    "help": "Chat prompts at least this long are split where the reply starts, so the next turn can resume exactly there.\n\n0  every chat prompt\n\nGives: + time to first token of the next turn.\nTakes: - one extra short step per marked prompt.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_PREFIX_LIVE",
@@ -1093,7 +1357,31 @@
    "help": "The next turn continues right after the previous reply instead of re-reading it.\n\nGives: + time to first token of the next turn.\nTakes: - bit-exactness: late tokens may differ slightly from a cache-free run.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_PC_MARK_LAST",
+   "default": "1",
+   "flag": "--pc-mark-last",
+   "help": "Prefix cache policy. The last aligned prompt-call end of a chat prompt, where the next turn resumes, becomes a protected snapshot (a mark) too; without it that snapshot stays plain, and once the store is full of marks a plain snapshot is not kept at all.\n\n1  mark it (the default)\n0  off: the plain store\n\nGives (1): + time to first token of the next turns when the store is smaller than the conversations need (many agents, or a draft model whose snapshots are larger).\nTakes (1): - with a draft model and without XEN_PC_SLOT_RESERVE, fewer cache hits (a host trace: 1,264 against 1,456 continued tokens). Use the two together.\nNeeds: the prefix cache. Output: the same as without the cache; no call boundary moves.",
+   "options": [],
+   "type": "number",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_PC_SLOT_RESERVE",
+   "default": "1",
+   "flag": "--pc-slot-reserve",
+   "help": "Prefix cache policy. Each slot keeps its newest snapshot that its next turn can continue from against the other slots' snapshots; the store's least-recently-used rule runs over the rest.\n\n1  keep one per slot (the default)\n0  off: the plain store\n\nGives (1): + time to first token of the next turns when several conversations share a small store.\nTakes (1): - a slot that finds the store full of other slots' kept snapshots saves none.\nNeeds: the prefix cache. Output: the same as without the cache.",
+   "options": [],
+   "type": "number",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_WARMUP",
@@ -1102,7 +1390,9 @@
    "help": "Runs a few scratch requests after loading, before accepting traffic, so the first real request is not slower.\n\nGives: + time to first token of the first real request.\nTakes: - the server is ready a moment later. Leaves no trace in the stats.\nKV context (qwen35 / llama / flint): without it the auto pool keeps 1.5 GiB more per card free for the kernels' first use, so it holds fewer tokens.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_MAX_QUEUE",
@@ -1111,7 +1401,20 @@
    "help": "How many requests may wait for a free slot. One more gets HTTP 429 (busy).\n\n0  no limit",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_MAX_BODY_BYTES",
+   "default": "67108864",
+   "flag": "--max-body-bytes",
+   "help": "The largest request body the server reads (a Content-Length above it, or the chunks a chunked upload accumulates). A larger one gets HTTP 413 before it is read.\n\n-1  no limit, for a reverse proxy that caps instead (see [install](install.md#the-router-more-than-one-copy)); the server then buffers whatever arrives",
+   "options": [],
+   "type": "number",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_QUEUE_POLICY",
@@ -1123,7 +1426,9 @@
     "sjf"
    ],
    "type": "select",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_QUEUE_AGING",
@@ -1132,7 +1437,9 @@
    "help": "With sjf: after this many seconds of waiting, the oldest request goes first anyway, so long jobs are never starved.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_QUEUE_TIMEOUT",
@@ -1141,7 +1448,9 @@
    "help": "Seconds a request may wait for a slot before it is turned away with HTTP 503.\n\n0  wait forever",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_IDLE_TIMEOUT",
@@ -1150,7 +1459,20 @@
    "help": "Seconds before an idle keep-alive connection is closed.\n\n0  never",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_SSE_KEEPALIVE_MS",
+   "default": "5000",
+   "flag": "--sse-keepalive-ms",
+   "help": "Milliseconds a streaming response (chat, completions, responses) may stay silent before the server sends an SSE comment line, : keep-alive. A long prompt takes tens of seconds to read before the first token; a client with a read timeout would cancel and resend without it. Clients ignore comment lines; the answer is unchanged.\n\n0  off\n\nNote: only streaming requests get it, and only between whole events.",
+   "options": [],
+   "type": "number",
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_LOG_INTERVAL",
@@ -1159,7 +1481,9 @@
    "help": "Seconds between the server's status lines in the log while it is busy: step time, prefill speed, KV pool, prefix cache, host RAM.\n\n0  off\n\nNote: the host-RAM warning and the crash report are written either way.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_REPORT_LAUNCH",
@@ -1168,7 +1492,9 @@
    "help": "Shows how the server was started in GET /v1/models (launch: its arguments and every XEN_ variable), so a benchmark's page can say \"Run this yourself\" with the exact command.\n\nNote: GET /v1/models needs no API key unless --api-key-file is set, so everything in it is visible to every client that can reach the server (bind 127.0.0.1 to keep it local). Hidden: the value of a name with a key, token, password or auth part (XEN_API_KEY, --x-token, XEN_AUTHORIZATION), a value that looks like a token whatever its name (hf_..., sk-..., ghp_..., a JWT, Bearer ...), and the password of any URL (http://user:(hidden)@proxy). Not hidden: local paths (the model folder), and a secret that neither its name nor its form gives away: keep those out of the launch, or this off. Reported either way, without this: the build, the oneAPI version, the drafter, the cards (name, memory, PCI address, driver) and the machine (OS, kernel, CPU, RAM). The launch repeats only on the same host and paths; build is the checkout when it was compiled (-dirty: uncommitted changes then), unknown without a checkout (a Docker build without XEN_BUILD_REV, or git refusing the folder).",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
   },
   {
    "env": "XEN_STUB",
@@ -1177,7 +1503,1516 @@
    "help": "A fake engine without GPU behind the real server, for testing clients and the API.\n\nNote: model settings do not apply.",
    "options": [],
    "type": "number",
-   "section": "Per-setup settings files"
+   "section": "Per-setup settings files",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_WSL",
+   "default": "auto` (the default, also when empty) detects; `on` / `1` forces WSL2 mode on; `off` / `0` forces it off. Another value is refused by `start-server.sh` (exit 1) and by the server (`--wsl auto",
+   "flag": "on",
+   "help": "off, which wins over the variable; exit 2). start-server.sh passes --wsl on / --wsl off` when it decided, so a dry run shows it.",
+   "options": [],
+   "type": "text",
+   "section": "Windows 11 + WSL2 (WSL2 mode)",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_WSL_VRAM_MARGIN_GIB",
+   "default": "",
+   "flag": "",
+   "help": "WSL2 mode: the free VRAM every budget reads (the hot-expert count, an auto KV pool) is Level Zero's total for the card (at most the card table's figure), less the device memory the server has allocated so far, less this margin in GiB (0..16; default 1.0; another value = the default).\n\nGives (lower): + more hot experts (about 660 per GiB for Qwen4-35B-A3B 4-bit).\nTakes (lower): - less room for what the count does not see (the SYCL runtime's buffers, a desktop on the same card): past the card the result is DEVICE_LOST, not an error at load.\nOutput: the same.",
+   "options": [],
+   "type": "text",
+   "section": "Windows 11 + WSL2 (WSL2 mode)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_WSL_CONTEXT_CAP",
+   "default": "",
+   "flag": "",
+   "help": "start-server.sh, WSL2 mode: a context or KV pool that you did not set yourself (in the environment or the settings file; a preset's or the default's) is capped at this many tokens (default 131072; at least 4096; off or 0 = no cap). XEN_KV_POOL_TOKENS=auto counts as not set.\n\nGives: + the KV pool stays in the card's memory (the report's 1M-token pool ran at 20-44 tok/s instead of 270+ in shared memory).\nTakes: - a shorter longest conversation.",
+   "options": [],
+   "type": "text",
+   "section": "Windows 11 + WSL2 (WSL2 mode)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_WSL_KEEPALIVE_S",
+   "default": "",
+   "flag": "",
+   "help": "The server, after this many seconds with no request running, waiting or being read, sends itself a greedy 1-token request of a fixed prompt and checks that its answer matches the first one (a mismatch: a loud WARNING and xenithium:idle_keepalive_mismatches_total). --wsl-keepalive-s wins. Default 30 in WSL2 mode, off elsewhere; 0 = off; 1..3600; another value is refused (exit 2).\n\nGives: + the card's memory is not paged out while idle (the report: replies of !!!!! after ~4 minutes idle until a restart; a 1-token request every 45 s prevented it).\nTakes: - one forward pass of a 6-token prompt per interval while idle; it shows in the request and token counters.",
+   "options": [],
+   "type": "text",
+   "section": "Windows 11 + WSL2 (WSL2 mode)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_W8_ONE_CARD",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 with an 8-bit-experts bake (BITS=8, [qwen4-quant.md](qwen4-quant.md)) on one card. The server refuses it unless this is set: the int8 experts alone take 30.1 GiB of a 31.3 GiB card. scripts/b70/serve-1card.sh sets it for an 8-bit model.\n\nempty  refused at start (the default): serve it on two cards\n1  serve it on one card: most experts stay in host RAM and are read over PCIe every step\n\nTakes: - speed: measured on one B70, 142 tok/s for 1 user and 183 tok/s together for 4 users (two cards: 364 for 1 user); 16 users not measured.\nOutput: the same.",
+   "options": [
+    "empty",
+    "1"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_REPETITION_DETECTION",
+   "default": "",
+   "flag": "",
+   "help": "The n-gram repetition stop of chat requests that send no repetition_detection of their own (production vLLM's B70_DEFAULT_REPETITION_DETECTION for Qwen3.8): max=1,min=1,count=128 ends a choice with finish_reason repetition once its output (reasoning included) ends in one token repeated 128 times; in general a pattern of min..max tokens repeated count times. Empty or off = off. The flag --repetition-detection SPEC wins over it; a request's own repetition_detection ({max_pattern_size, min_pattern_size, min_count}, or null = off) wins over both. The same environment fallback already covers XEN_THINKING_BUDGET_TABLE, XEN_KV_SPILL_DIR, XEN_KV_SPILL_GIB and XEN_PREFILL_BURST_MIN, so a per-model settings file can carry production's values for them.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DEFAULT_THINKING",
+   "default": "",
+   "flag": "",
+   "help": "What a chat request that does not ask gets (--default-thinking; the flag wins).\n&nbsp;&nbsp;empty / on&nbsp;&nbsp;the template's own default: Qwen4 thinks at high (the default)\n&nbsp;&nbsp;off&nbsp;&nbsp;a request that sends neither enable_thinking nor a reasoning effort: as if it sent enable_thinking: false, the answer comes straight away\n&nbsp;&nbsp;low / high / xhigh&nbsp;&nbsp;a request that sends no reasoning effort thinks at that effort; XEN_THINKING_BUDGET_TABLE keys on it, and XEN_EFFORT_RAISE=1 still renders high as xhigh\nA request's own enable_thinking, chat_template_kwargs.enable_thinking, reasoning_effort or reasoning.effort wins. Refused at start on any other value.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DRAFTER_FEAT_TAP",
+   "default": "",
+   "flag": "",
+   "help": "q38-tap: qwen38 with a DFlash drafter, what a drafter feature holds when --drafter-feat-tap is not given (the flag wins). 1: the attention input of the layer after the target layer (its hyper-connection mixer's learned mix of the 4 streams; what the RadixArk Qwen4 DFlash 2 drafter was trained on). Unset or 0: the mean of the 4 streams, the completed layer output (what the Qwen3.8-Flash-Next DFlash 2 drafter was trained on, per its own capture patch). Another value exits 2. Lets a staged production build carry the choice in its knobs.env.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_MARKUP_GUARD",
+   "default": "",
+   "flag": "",
+   "help": "q38-sec: the markup guard (qwen38 only: on by default there, never applies to other archs; the flag --markup-guard 0/1 wins). Request text that matches one of the tokenizer's added tokens (the im_start / im_end turn markers, <think>, </think>, <tool_call>, <tool_response>, the vision and image pad markers, ...) inside a message, reasoning, a tool call or a tool schema stays ordinary text; only the chat template's own markup becomes control tokens. Without it a user, a tool result or a pasted file could close its turn and open a fake system turn with plain text. Prompts whose request data holds no such text get exactly the old ids. 0 = the old flat tokenization of the rendered prompt (the kill switch); another value exits 2.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DRAFTER_FEAT_SHIFT",
+   "default": "",
+   "flag": "",
+   "help": "q38-tap: with XEN_DRAFTER_FEAT_TAP, 1 captures one layer earlier when --drafter-feat-shift is not given (the flag wins); unset or 0: the target layer itself. Another value exits 2.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_MOE_TOPK",
+   "default": "",
+   "flag": "",
+   "help": "c587: qwen38 only, opt-in test: the routed experts per token (1..16) when --moe-topk is not given (the flag wins); unset or 0: the checkpoint's own count (8 on Qwen4-35B-A3B), the stock route. Another value exits 2. Details, method and credit: [Test-time MoE top-k](#test-time-moe-top-k-with-per-token-norm-calibration-opt-in-qwen38).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_MOE_TOPK_NORM",
+   "default": "--moe-topk-norm none\\",
+   "flag": "token_alpha",
+   "help": "c587: with XEN_MOE_TOPK, token_alpha rescales the routed weights per token by the probability mass of the top-r over the top-k_train (Eq. 4 of arXiv 2612.13386) when --moe-topk-norm is not given (the flag wins); unset, empty or none: renormalised over the picks only (stock). token_alpha without XEN_MOE_TOPK exits 2.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": true
+  },
+  {
+   "env": "XEN_PREFILL_SHARE",
+   "default": "",
+   "flag": "",
+   "help": "How the loop divides its time between reading new prompts and generating for the requests that are already answering. By default every loop turn runs one prompt call (or one part of a split call) next to the generation step, so a long prompt arriving slows down every stream that is generating while it is read. With a share s between 0 and 1, while any request generates, prompt reading gets about s of the loop's wall time and generation the rest; with nothing generating, prompts run at full speed again.\n\nempty  off: one prompt call or part every loop turn (the default)\n0.33  about a third of the time for prompts, two thirds for generation\n\nGives: + steadier and faster generation for the users already answering while long prompts arrive (interactive serving with several users).\nTakes: - a long prompt can take longer to read while others generate (it gets at most its share).\nNote: every model. 0 and 1 also mean off.\nOutput: the same.",
+   "options": [
+    "empty",
+    "0.33"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PC_FORK_UNSHARED",
+   "default": "",
+   "flag": "",
+   "help": "Prefix cache policy. A snapshot that continues in another slot of a model that shares the pages below the snapshot (Qwen3.8-27B) reserves only the pages past it, after the fork. Today it reserves the whole prompt first and gives the shared part back, a transient that can evict parked conversations or turn the fork into a full prompt read when the KV pool is tight.\n\n1  reserve after the fork\n0  today's policy (the default)\n\nGives (1): + cache hits on a tight KV pool.\nNeeds: the prefix cache. Output: the same as without the cache.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_P2P_MODE",
+   "default": "",
+   "flag": "",
+   "help": "How cards move data and signals between each other in multi-card qwen38 runs ([transport.md](transport.md)). Refused before launch on any other value.\n\nempty / peer  direct GPU-to-GPU PCIe P2P (the default: exact prior behaviour)\nhost  all inter-card transfers, mailboxes, and flags staged through double-buffered host-pinned RAM; no device reads or writes peer memory/BARs; PLE rows are read and published before step submit (unless XEN_HOST_PLE_OVERLAP=1; XEN_PLE_RESIDENT=1 recommended)\ntopo  direct P2P only for pairs that share a PCIe switch below their CPU root port (default) or the same PCIe root complex (XEN_P2P_TOPO_RC=1); cross-root-complex and unknown pairs stay host-staged\n\nGives (host / topo): + avoids cross-root-complex PCIe P2P sync floods and resets on switchless EPYC hosts.\nTakes (host / topo): - pinned host RAM for double-buffered staging (~2.3 GiB on TP4 prefill_chunk=4096; saves ~160 MiB VRAM/card); - decode/prefill latency overhead.\nOutput: bit-identical to peer.",
+   "options": [
+    "host",
+    "topo"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_SPIN_BACKOFF",
+   "default": "",
+   "flag": "",
+   "help": "Upper bound in GPU GT cycles for bounded exponential backoff inside GPU spin-wait loops ([transport.md](transport.md)). Integer 0..1000000; refused before launch otherwise.\n\nempty  0 in peer mode (no backoff, unchanged); 1024 (~0.36 us at 2.8 GHz) on host-staged paths (intra-RC direct paths under XEN_P2P_TOPO_RC=1 keep 0)\n0  disable backoff in any mode\n1024  bounded exponential backoff starting at 64 cycles up to 1,024 cycles\n\nGives: + avoids unbounded zero-backoff PCIe read storms while GPUs poll host-pinned readiness flags.\nTakes: - sub-microsecond worst-case wakeup latency per barrier.\nOutput: the same.",
+   "options": [
+    "empty",
+    "0",
+    "1024"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_P2P_TOPO_RC",
+   "default": "",
+   "flag": "",
+   "help": "Widens XEN_P2P_MODE=topo from shared-PCIe-switch pairs only to same-root-complex pairs ([transport.md](transport.md)). Cross-root-complex and unknown pairs stay strictly host-staged. Refused before launch on any other value. Keep off in production until the topo-order cross-endpoint PCIe posted-write ordering fix lands.\n\nempty / 0  shared PCIe switch only (the default)\n1  direct P2P within the same PCIe root complex (0<->1 on RC00, 2<->3 on RC40); host-staged across root complexes and for unknown pairs\n\nGives (1): + lower decode latency and less host PCIe traffic by keeping intra-RC exchanges (QsaPairMail, Hop 1 of WireQuad/PickWire/DfTopkWire, and c^1 owner mail/copies) in local VRAM with zero backoff.\nTakes (1): - small VRAM (~5 MiB/card) for intra-RC pair mailboxes.\nOutput: bit-identical to peer once the topo-order ordering fix lands.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_HOST_SMALL_MAIL",
+   "default": "",
+   "flag": "",
+   "help": "Keeps the 1-launch mailbox path below 12/24/32 rows in host-staged mode instead of switching to the multi-command copy path at 4 rows ([transport.md](transport.md)). Refused before launch on any other value.\n\nempty / 0  use copy path from 4 rows when host-staged (the default)\n1  restore peer thresholds (12 rows for owner shares, 24 rows for owner/MoE sums, 32 rows for DFlash) over host-pinned mailboxes\n\nGives (1): + eliminates hundreds of serialized DMA/flag/take commands per small-batch decode step (including 1-user DFlash).\nTakes (1): - uses uncached host-pinned mailbox stores/loads at small row counts (still zero peer GPU traffic).\nOutput: bit-identical to peer.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_HOST_PLE_OVERLAP",
+   "default": "",
+   "flag": "",
+   "help": "Overlaps host PLE table reads with early GPU layers (embed + layer 0) in host-staged mode instead of reading PLE before submitting the step ([transport.md](transport.md)). Refused before launch on any other value.\n\nempty / 0  read and publish PLE rows before step submit when host-staged (the default)\n1  overlap PLE read after step submit (ple_wait_rows polls host RAM with XEN_SPIN_BACKOFF)\n\nGives (1): + hides PLE read and dequantization time behind GPU embed + layer 0.\nTakes (1): - GPU briefly polls one host-pinned readiness flag if PLE finishes after layer 0.\nOutput: bit-identical to peer.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_HOST_FLAG_WAIT",
+   "default": "",
+   "flag": "",
+   "help": "Fuses a single-thread host flag wait into OwnerCopyFlagHostK (OwnerCopyFlagWaitHostK) so OwnerSumCopyK and OwnerCopyTakeHostK skip per-work-group PCIe flag polling ([transport.md](transport.md)). Refused before launch on any other value.\n\nempty / 0  every reader work-group polls the host flag line (the default)\n1  one thread per card waits on the three peer host flag lines (TP4, in-order queue) before readers launch without per-WG flag checks (0 extra launches)\n\nGives (1): + cuts PCIe flag polling traffic by 40x-320x and avoids tail backoff amplification on the copy path.\nTakes (1): nothing.\nOutput: bit-identical to peer.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_HOST_BATCH_COPY",
+   "default": "",
+   "flag": "",
+   "help": "Coalesces split 2-piece D2H copies on cards 1 and 2 (when the own-row gap is <= 64 KiB) and writes non-own MoE combine rows directly to host-pinned / intra-RC staging (CombineSum::fp32_host) without spilling through VRAM sc.acc ([transport.md](transport.md)). Refused before launch on any other value.\n\nempty / 0  separate D2H copies and MoE sc.acc spill + memcpy (the default)\n1  coalesced small D2H copies and direct MoE host staging\n\nGives (1): + removes 48 VRAM spills and 48-96 serialized D2H DMA launches per step on the MoE copy path.\nTakes (1): nothing.\nOutput: bit-identical to peer.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_VERIFY_FETCH",
+   "default": "",
+   "flag": "",
+   "help": "Queues a speculative decode step's greedy picks and sampling-candidate tile readbacks behind the step graph (after PLE rows are published), collapsing three host waits per verify into one. Refused before launch on any other value.\n\nempty / 0  separate host readbacks after the step finishes (the default)\n1  queue picks and candidate tile copies behind the step graph\n\nGives (1): + decode speed across 1-64 streams (fewer host waits per verify).\nTakes (1): nothing (reuses one small pinned picks buffer).\nOutput: bit-identical (the same kernels, inputs and host rounding).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_DFLASH_CTX",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 with a DFlash 2 drafter: controls the drafter's prompt-context pass (DFlash::prefill_ctx) at the end of prefill chunks. Bit mask 0..3; refused before launch on any other value.\n\nempty / 0  run eagerly over every row before returning the first token (the default)\n1  defer a prompt's last call's pass (including merged/fused calls) until the next device call, moving it off time to first token\n2  on chunks longer than the drafter's ring (2,176 rows), run only the last ring rows that later rows do not overwrite\n3  both (1 and 2)\n\nGives (3): + faster time to first token on short/merged prompts and + faster long-prompt reading (skips overwritten rows and cuts host-staged split DMA nearly in half under XEN_P2P_MODE=host).\nTakes (3): nothing.\nOutput: bit-identical (same ring entries and wire parity).",
+   "options": [
+    "1",
+    "2",
+    "3"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_LANES_MAX",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 on four cards: caps the number of owner lanes a single-sequence prefill chunk splits into (1 under 640 rows, 2 under 2,048 rows, 4 from 2,048 rows by default). Integer 0..4; refused before launch on any other value.\n\nempty / 0  default lane count (1 / 2 / 4 by chunk rows)\n1 / 2 / 3 / 4  cap the owner-lane count at this value (never raises it above the default for short chunks)\n\nGives (1 / 2 under XEN_P2P_MODE=host): + fewer per-layer host barriers and larger contiguous transfers on long prompts.\nTakes (1 / 2): - less overlap between lanes on direct-P2P links.\nOutput: bit-identical (lanes only split at 64-row GDN scan boundaries).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_COALESCE_MS",
+   "default": "",
+   "flag": "",
+   "help": "Maximum hold window (integer 0..2000 ms) to coalesce staggered short mergeable prompts into one merged prefill call while other streams are decoding. Refused before launch on any other value.\n\nempty / 0  off: start prefill immediately on the next loop turn (the default)\n100 / 150  hold a small group of short mergeable prompts up to this many ms until XEN_PF_COALESCE_MIN prompts are ready\n\nGives (> 0): + higher aggregate throughput at high concurrency by turning lone replacement prefills into merged / fused calls (zero delay when nothing else is decoding).\nTakes (> 0): - up to this many ms of extra time to first token for short prompts arriving while many streams decode.\nOutput: bit-identical (every member still runs its exact single-call prompt rows).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_COALESCE_MIN",
+   "default": "",
+   "flag": "",
+   "help": "Target prompt count (integer 2..16) for short-prompt prefill coalescing when XEN_PF_COALESCE_MS is above 0. Refused before launch on any other value.\n\nempty / 4  release the merged prefill call as soon as 4 mergeable prompts are waiting (the default)\n\nOutput: bit-identical.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QWEN38_PF_FUSED_OWNER",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 on four cards with XEN_QWEN38_PF_MERGE=1 and XEN_QWEN38_PF_FUSED=1: enables per-owner MoE routing + W4A8 input quantization (R.moe_routed) and per-owner GDN W8A8 quantization + a/b projection sharing (R.gdn_owner) on fused merged group lanes (matching the single-sequence owner path). Refused before launch on any other value.\n\nempty / 0  off: every card routes MoE and quantizes GDN inputs for every fused row (the default)\n1  each card prepares only its own quarter of rows and shares the compact int8 inputs and routing metadata\n\nGives (1): + faster merged/fused prefill calls (halves inter-card activation traffic and removes 3/4 of redundant router/quantization work; host-staged in XEN_P2P_MODE=host).\nTakes (1): nothing (reuses buffers already allocated for single-sequence owner lanes).\nOutput: bit-identical to 0.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PLE_RESIDENT",
+   "default": "",
+   "flag": "",
+   "help": "qwen38: copies the PLE (engram) n-gram table into anonymous host RAM (mmap + MADV_HUGEPAGE, parallel pread) at load so every step's 16 rows per token are plain memory copies instead of pread syscalls through the page cache. Refused before launch on any value other than 0, off, 1, on or empty.\n\nempty / 0 / off  read in place through the page cache (the default)\n1 / on  copy into host RAM at load (refused if /proc/meminfo MemAvailable is below table size + 8 GiB)\n\nGives (1): + eliminates per-step pread syscalls and page-cache eviction tail spikes under heavy concurrency or KV spillover.\nTakes (1): - host RAM equal to the PLE table (~47.7 GiB FP8/int8 or ~95.4 GiB BF16 on Qwen3.8) and extra cold load time.\nOutput: bit-identical.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PLE_MLOCK",
+   "default": "",
+   "flag": "",
+   "help": "With XEN_PLE_RESIDENT=1: whether the resident PLE table is mlock()ed. Empty (the default) and 1: locked, a failed lock warns and the table stays resident unlocked (the Qwen4 behaviour); 0: never locked (what Qwen3.8 did before the unified engine).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_SPILL_ASYNC",
+   "default": "",
+   "flag": "",
+   "help": "Tier-2 KV spill (--kv-spill-dir): writes a parked session's KV image to disk on a background writer (a data thread and a commit thread) instead of on the engine thread. Needs XEN_SPILL_BATCH on; with XEN_SPILL_BATCH=0 it is refused with a line saying so.\n\nempty / 0  the save runs on the engine thread and every running request waits for it (the engine's default)\n1  the background writer\n\nDefault in the launchers: scripts/b70/serve-1card.sh, serve-2card.sh, serve-smallcard.sh and serve-qwen38.sh set 1 when KV spill is on (--kv-spill-dir or XEN_KV_SPILL_DIR), and so does bline-ctl.sh for its copies; set XEN_SPILL_ASYNC=0 to go back.\n\nGives (1): + no long pauses for everyone while a long session is saved. Measured on 2 x B70 (16 users, 48 sessions of 24K-192K tokens, 106 saves): the time one save held the scheduler fell from 930 ms to 170 ms on average (saves over 1 s: 43 -> 3-4), p95 time to first token -13 %, +11 % tokens per second over the run. Our production servers run it since 10 Dec 2026.\nTakes (1): - pinned host RAM for the staging (XEN_SPILL_STAGE_MIB).\nOutput: identical (20 of 20 greedy answers, also after a restore from disk).",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_SPILL_BATCH",
+   "default": "",
+   "flag": "",
+   "help": "Tier-2 KV spill: copies a KV image as runs of consecutive pages through one large bounce buffer (XEN_SPILL_BOUNCE_MIB).\n\nempty / 1  batched copies (the default)\n0  page by page through a 4 MiB bounce, every write on the engine thread; the kill switch: it also turns XEN_SPILL_ASYNC off\n\nThe launchers set 1 when KV spill is on. Output: identical.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_SPILL_STAGE_MIB",
+   "default": "",
+   "flag": "",
+   "help": "With XEN_SPILL_ASYNC=1: the pinned host staging of the background writer, in MiB (128..65536). When it is full the next save waits for the writer; it never grows. If the pinned allocation stops short, a quarter of what it got is given back as headroom.\n\nempty  6144 (the engine's default)\n2048  what the Qwen4 launchers (serve-1card.sh, serve-2card.sh, serve-smallcard.sh) and bline-ctl.sh set when KV spill is on; serve-qwen38.sh keeps the engine's default\n\nGives (bigger): + room for more saves in flight.\nTakes (bigger): - pinned host RAM. 6144 measured no better than 2048 on 2 x B70 (the disk, not the staging, limits the writer).",
+   "options": [
+    "empty",
+    "2048"
+   ],
+   "type": "select",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_SPILL_BOUNCE_MIB",
+   "default": "",
+   "flag": "",
+   "help": "Tier-2 KV spill with XEN_SPILL_BATCH on: the bounce buffer of one batched copy, in MiB (1..1024, default 64); with the writer it is also the size of one staging chunk.",
+   "options": [],
+   "type": "text",
+   "section": "Switches the server reads itself",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_DELTA_DIR",
+   "default": "",
+   "flag": "",
+   "help": "Turns trained page selection on for the Qwen3.8-27B: the folder of the trained indexer, a small scorer per global-attention layer (downloaded separately; the int4-baked QSA preset names it). In speculative decoding past 8,192 tokens of context, each layer's scorer ranks the completed four-token blocks of the past for every new token, and attention reads only the 512 best (plus the token's own block) instead of the whole context. Layers missing from the bank, short contexts and prompts keep full attention.\n\nempty  off: full attention, nothing allocated (the default)\n\nGives: + decode speed at long contexts (tens of thousands of tokens and more), more with longer contexts and more streams.\nTakes: - VRAM for the scorer weights and every slot's block summaries; - replies are no longer identical to full attention (each token reads part of the past).\nNeeds: the int8-v4 KV cache (its pool a token count or auto), a block drafter (XEN_DRAFTER_MODEL) and a context of 2,049-262,144; the server refuses to start otherwise. The long-context page selection (XEN_ATTN_SELECT) has no int8-v4 kernel and is not used with it. Image input is not supported with it.\nOutput: differs from full attention.",
+   "options": [],
+   "type": "text",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_TILED_SCORE",
+   "default": "",
+   "flag": "",
+   "help": "How the scorer computes the block scores of chain verifier steps. Tiled: one kernel scores a tile of up to 16 rows per stream and 32 rows per step together, with the same arithmetic order as the untiled scorer; steps outside the tile use the untiled one.\n\n1  tiled scorer\n0  untiled scorer (the default)\n\nGives (1): + decode speed (a cheaper scoring pass every step).\nTakes (1): nothing.\nNote: draft trees with selection (XEN_TRAINED_QSA_TREE) need it.\nOutput: the same.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_POOL_FP16",
+   "default": "",
+   "flag": "",
+   "help": "The format of the block summaries the scorer ranks: one 128-value key per completed four-token block, kept for every slot and trained layer for the whole context. FP16 halves their VRAM; the scores are still computed in FP32 (the summaries are widened first), and the current query and unfinished blocks stay FP32.\n\n1  FP16 summaries\n0  FP32 summaries (the default)\n\nGives (1): + half the summaries' VRAM (room for a larger KV pool or more slots); the XMX scorer (XEN_QSA_XMX_SCORE) needs it.\nTakes (1): - rounding: blocks with nearly equal scores can be picked differently than with FP32.\nOutput: can differ from FP32 summaries.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_TREE",
+   "default": "",
+   "flag": "",
+   "help": "Lets draft-tree verifier steps (XEN_DRAFTER_TREE) read selectively as well; without it every tree step reads the full context. With it, each eligible tree segment (a stream with complete history, past 8,192 tokens, at most 16 tree rows) takes the selection, and the other rows of the step keep full attention.\n\n1  tree steps select\n0  tree steps read the full context (the default)\n\nGives (1): + decode speed at long contexts whenever the drafter grows trees (the first streams, XEN_DRAFTER_TREE_SEQS).\nTakes (1): nothing beyond the selection's own cost.\nNeeds: tiled scoring (XEN_TRAINED_QSA_TILED_SCORE 1); the server refuses to start without it.\nOutput: differs from full attention, like every selected step.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_XMX_SCORE",
+   "default": "",
+   "flag": "",
+   "help": "Computes the block scores on the cards' matrix engines (XMX, FP16 products) instead of vector FMA. The query is split into two FP16 halves (high and low part), so the products stay close to FP32 and the 512 picks normally match the vector scorer.\n\n1  XMX scorer\n0  vector scorer (the default)\n\nGives (1): + decode speed: scoring is the selector's largest cost and becomes several times cheaper.\nTakes (1): - repeatability: tree and chain steps score with differently rounded methods, so nearly equal blocks can be picked differently and the same greedy request can return a different reply on another run.\nNeeds: FP16 summaries (XEN_TRAINED_QSA_POOL_FP16 1); without them the vector scorer runs.\nOutput: can differ from run to run.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_GATHER",
+   "default": "",
+   "flag": "",
+   "help": "How attention reads what the scorer picked. Without it the picks are read as whole 64-token KV pages, with the unpicked blocks masked: a page with one picked block is still read in full. With it the walk gathers just the picked four-token blocks (16 per entry, from any pages).\n\n1  gather the picked blocks\n0  read whole pages (the default)\n\nGives (1): + decode speed: less KV traffic per step, the more so the more scattered the picks.\nTakes (1): nothing.\nOutput: the same blocks are read; the attention sums run in another order.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_RESIDENT_SNAPSHOTS",
+   "default": "",
+   "flag": "",
+   "help": "The scorer needs each slot's block summaries from token zero. A request resumed from the prefix cache (a follow-up turn) gets its KV back but not the summaries, and reads the full context for the rest of the request. With this, prefix-cache snapshots remember which slot's summaries match them, and a turn that resumes in that slot keeps selecting.\n\n1  keep the history\n0  resumed turns read the full context (the default)\n\nGives (1): + decode speed on multi-turn chats and agents with long histories.\nTakes (1): nothing beyond the bookkeeping.\nNeeds: the prefix cache (XEN_PREFIX_CACHE 1). Resuming in another slot also needs XEN_QSA_RESIDENT_FORK_COPY.\nOutput: differs from full attention, like every selected step.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_RESIDENT_FORK_COPY",
+   "default": "",
+   "flag": "",
+   "help": "When a prefix-cache snapshot resumes in a different slot than the one that wrote it, also copies its block summaries there, so that request keeps selecting too. Only for snapshots that end on a 64-token page boundary and carry no rotary offset; the others resume with full attention.\n\n1  copy the summaries\n0  only the writing slot keeps selecting (the default)\n\nGives (1): + decode speed when a follow-up turn lands in another slot.\nTakes (1): - a copy of the summaries on the card at each such resume.\nNeeds: XEN_QSA_RESIDENT_SNAPSHOTS 1.\nOutput: differs from full attention, like every selected step.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_RESIDENT_KEEP",
+   "default": "",
+   "flag": "",
+   "help": "A prompt call cancelled or preempted between its parts, and a resume from a snapshot without summaries, used to drop the summaries' proof of every snapshot of the slot. Now only the snapshots above the position the slot writes from lose it; below it nothing was written, so they still hold.\n\n1  keep the snapshots below (the default)\n0  drop them all\n\nGives (1): + decode speed after a cancel, instead of reading the full context for the rest of the conversation.\nTakes (1): nothing.\nNeeds: XEN_QSA_RESIDENT_SNAPSHOTS 1.\nOutput: differs from full attention, like every selected step.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_TRACK_SHORT",
+   "default": "",
+   "flag": "",
+   "help": "A new prompt of any length starts the scorer's block summaries at token zero (before, only prompts past 8,192 tokens did). A conversation that started shorter had no summaries and read the full context at any length later.\n\n1  every new prompt (the default)\n0  only prompts past 8,192 tokens\n\nGives (1): + decode speed once a conversation that started short grows past 8,192 tokens.\nTakes (1): - the summaries are built for short prompts too. Reading below 8,192 tokens stays the full context.\nOutput: differs from full attention past 8,192 tokens, like every selected step.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_DECODE_MIN_POS",
+   "default": "",
+   "flag": "",
+   "help": "The context position below which every step reads the full context, on top of the fixed 8,192-token threshold (the higher of the two applies).\n\n0  the 8,192-token threshold alone (the default)\n\nHigher: + full-attention output further into the context; - the selection's speed starts later.\nA value past the context: every step reads the full context with the bank loaded (a comparison run).\nOutput: the same as full attention below the position.",
+   "options": [],
+   "type": "text",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_PREFILL_XMX",
+   "default": "",
+   "flag": "",
+   "help": "Reads long prompts selectively too. Past XEN_TRAINED_QSA_PREFILL_MIN_POS, every prompt chunk's queries are scored on XMX (BF16) against the completed blocks, and each query reads only its 512 best blocks instead of the whole prefix.\n\n1  selected prompt reading\n0  full prompt attention, or the long-prompt page selection (the default)\n\nGives (1): + prompt reading speed on very long prompts.\nTakes (1): - the prompt is read differently from full attention (BF16 scores, part of the prefix); - VRAM for its workspace.\nNeeds: the full bank (XEN_TRAINED_QSA_DELTA_DIR), one slot (four with XEN_TRAINED_QSA_PREFILL_4SLOT_SINGLE_SEG), the int8-fast prompt attention and no prompt slicing. It stays off while the long-prompt page selection (XEN_PREFILL_SELECT) is on, which reads long prompts faster.\nOutput: differs from full attention.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_PREFILL_MIN_POS",
+   "default": "",
+   "flag": "",
+   "help": "The prompt position from which the selected prompt reading starts; earlier chunks read the full prefix. A multiple of 64, at least 2,112 and below the context.\n\nempty  32,768 (the default)\n\nLower: + more of the prompt read selectively (faster); - more of it read differently from full attention.\nNeeds: XEN_TRAINED_QSA_PREFILL_XMX 1; the server refuses it otherwise.",
+   "options": [],
+   "type": "text",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_PREFILL_4SLOT_SINGLE_SEG",
+   "default": "",
+   "flag": "",
+   "help": "Allows the selected prompt reading on a server with four slots (XEN_SLOTS 4) instead of one. Prompt calls that carry one prompt read it selectively; calls that merge several prompts read the full prefix unless XEN_TRAINED_QSA_PREFILL_MERGED is on.\n\n1  allowed with four slots\n0  one slot only (the default)\n\nGives (1): + the selected prompt reading for up to four users.\nNeeds: XEN_SLOTS 4 and XEN_TRAINED_QSA_PREFILL_XMX 1; the server refuses it otherwise.\nOutput: differs from full attention.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_PREFILL_MERGED",
+   "default": "",
+   "flag": "",
+   "help": "Gives each prompt of a merged prompt call (several prompts read in one call) its own selection, instead of reading the full prefix for all of them.\n\n1  merged calls select per prompt\n0  merged calls read the full prefix (the default)\n\nGives (1): + prompt reading speed when several long prompts arrive together.\nNeeds: XEN_TRAINED_QSA_PREFILL_4SLOT_SINGLE_SEG 1; the server refuses it otherwise.\nOutput: differs from full attention.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_SUBTILE_SKIP",
+   "default": "",
+   "flag": "",
+   "help": "In the selected prompt reading, skips the parts of each 40-row attention group that picked nothing from a page, instead of computing them and masking the result.\n\n1  skip them\n0  compute and mask (the default)\n\nGives (1): + prompt reading speed.\nTakes (1): - a small table in VRAM.\nNeeds: XEN_TRAINED_QSA_PREFILL_XMX 1 with the native 40-row groups.\nOutput: the same.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_SHARE_SCRATCH",
+   "default": "",
+   "flag": "",
+   "help": "The selector's work buffers (projections, scores, candidates) each have their own VRAM by default. This lays them over one another, sized for the largest stage at a time.\n\n1  one shared buffer\n0  separate buffers (the default)\n\nGives (1): + VRAM headroom (room for a larger KV pool or another slot).\nTakes (1): nothing.\nOutput: the same.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TRAINED_QSA_STREAM_PROJECTION",
+   "default": "",
+   "flag": "",
+   "help": "Keeps the scorer's projection weights (three matrices per trained layer) in pinned host memory and copies a layer's matrices to the card when that layer runs, instead of holding all of them on every card.\n\n1  copy from the host as needed\n0  all weights in VRAM (the default)\n\nGives (1): + VRAM headroom: the weights of every trained layer but one.\nTakes (1): - decode and prompt speed (a host-to-card copy for each trained layer of every step); - pinned host RAM.\nOutput: the same.",
+   "options": [
+    "1",
+    "0"
+   ],
+   "type": "select",
+   "section": "Trained page selection (Qwen3.8-27B)",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_LOG",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic: one log line per prompt-processing call, part and generation step.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PC_LCP_LOG",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic: one log line per request placement with every slot's common prefix with the prompt and its snapshots (a mark is m, one the trained page selection cannot continue selecting is u). Tells an evicted snapshot from a prompt that differs earlier.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_PROFILE",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 diagnostic: times every prompt-processing phase.\n\n1  host time\n2  device time with barriers\n3  GPU clock stamps\n\nTakes: - prompt reading speed. Never use it to measure speed.",
+   "options": [
+    "1",
+    "2",
+    "3"
+   ],
+   "type": "select",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DEC_PROFILE",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 diagnostic: GPU clock stamps around every module of the generation step. The log gets one line of times per module every 512 steps.\n\nTakes: - decode speed. Never use it to measure speed.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_STEP_TIMERS",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic: prints a speculative decode step's host-side timeline (between-step gap, layout, verify prep/submit/PLE/wait, picks, candidates, sampling, publish, accept/drafter pass) every 512 steps, split by single-sequence vs multi-sequence steps. Refused before launch on any other value.\n\nempty / 0  off (the default)\n1  print every 512 steps\n\nTakes: nothing measurable (host clock reads only).\nOutput: the same.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_STEP_GRAPHS",
+   "default": "",
+   "flag": "",
+   "help": "qwen35 (Qwen3.8-27B): replay the decode step as a recorded GPU graph (with XEN_GRAPHS on; flint always does). Off by default.\n\nGives: + decode speed when the CPU is the bottleneck: a step's ~2,000 kernel launches cost one replay. Measured with the server held to a quarter of one EPYC 7532 core: 98 / 177 / 251 -> 165 / 283 / 378 tok/s at 1 / 2 / 4 streams. On a fast host: the same as without.\nTakes: - ~42 ms the first time each step shape runs (recorded once), - about 7.5 MiB per step graph per card (XEN_STEP_GRAPHS_MAX); the drafter's cap (XEN_DRAFT_GRAPHS) drops to 72 so the total stays the same.\nOutput: the same greedy text as without, measured up to 228K-token prompts (two documents in one request). With a trained bank (XEN_TRAINED_QSA_DELTA_DIR) and the adaptive depth on, the replays time differently, so the depth picks other step shapes at some steps, and the trained selection follows the shape: the text then differs from a run without graphs, repeatably (with XEN_ADAPTIVE_DEPTH 0 it is the same).\nNot used with page-selected attention (XEN_ATTN_SELECT above 0) or while XEN_QSA_SCORE_CHECK or XEN_QSA_PACK_CHECK is set: those steps run without graphs.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_STEP_GRAPHS_MAX",
+   "default": "",
+   "flag": "",
+   "help": "The most qwen35 step graphs kept (default 32, at least 4); the least recently replayed is dropped at the cap.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_GRAPH_ROOM_MIB",
+   "default": "",
+   "flag": "",
+   "help": "qwen35 step graphs (qwen38 reads it too, for its decode graphs and the --conf-rows layout floor): below this much free VRAM on the tighter card (default 128), each new step graph first drops 4 old ones. A recording that fails drops all of them and runs that step without a graph.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DRAFT_GRAPHS",
+   "default": "",
+   "flag": "",
+   "help": "Block drafter (DFlash 2 / DSpine): the most recorded drafter-pass graphs kept on the cards (a number, at least 4; default 96, 72 with XEN_STEP_GRAPHS). Each holds about 10 MiB per card; once the cap is reached the least recently used one is dropped, and the log says so once.\n\nLower: + VRAM headroom on tight cards. Takes: - a recording (~20-40 ms) whenever a dropped step shape comes back.\nOutput: the same.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_ACCEPT_BATCH",
+   "default": "",
+   "flag": "",
+   "help": "Run the accept of a speculative step as one launch per card instead of one set per sequence: on qwen35 (Qwen3.8-27B), the trained page selection's accept (XEN_TRAINED_QSA_DELTA_DIR), a draft tree's K / V moves and the closed pages' bounds; on qwen38 (Qwen4-35B-A3B / Qwen3.8 Flash-Next), a draft tree's QSA K / V / index-key moves (qsa_kv_move_many) and PLE conv-ring moves (ple_move_many). On only with the value 1; off by default.\n\nGives: + decode speed with several streams: fewer launches and a shorter host gap between steps. A low single-digit gain in steps per second on qwen35 (2 x Arc B60, 1-4 streams); a step of more than 16 sequences or 16 rows a sequence runs as without (qwen38 chunks by 16 segments).\nOutput: the same as without (the batched accept writes the same bytes; xenithium-test-tqsa-accept, xenithium-test-qsa and xenithium-test-ple compare them).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_PF_TILES",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 numerics switch for the prompt's attention.\n\nempty  the faster 8-tile prompt attention (the default)\n1  the generation step's tiling: bit-equal to it\n\nGives (1): + bit-equality of prompt reading with generation.\nTakes (1): - a little prompt reading speed.",
+   "options": [
+    "empty",
+    "1"
+   ],
+   "type": "select",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_KV_FP4_QAT",
+   "default": "",
+   "flag": "",
+   "help": "Qwen4 (qwen4_moe) numerics switch: K and V of the attention layers pass the NVFP4 quantise-dequantise the model was trained with (QAT: E2M1 values, one E4M3 scale per 16) before the KV store (any XEN_KV), as SGLang serves Qwen4.\n\nempty  off (the default until an A/B on the cards)\n1  on; refused on a qwen4_exp checkpoint\n\nOutput: a small numerics change towards the trained model.",
+   "options": [
+    "empty",
+    "1"
+   ],
+   "type": "select",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_REQ_LOG",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic: one REQ_DONE log line per finished request with its slot, prompt and cached tokens, tokens generated, time to first token, decode time and speed, verifier steps and tokens per step, the average number of streams beside it, and why it finished.\n\nTakes: nothing measurable (one line per request).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_TOOL_PARSE_LOG",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic for tool calls: one TOOL_PARSE_MISS log line per finished reply of a request with tools that returned no call although its text looks like one (<tool_call>, <function= or <parameter= in it, call markup the parser saw, or an answer that ends on : at a stop), and one TOOL_PARSE_RECOVERED line when a call was read from a malformed form. Each line names the reason and carries the last 600 bytes of the generated text.\n\nTakes: nothing measurable. The log holds part of the replies.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_DEPTH_TRACE",
+   "default": "",
+   "flag": "",
+   "help": "Diagnostic for the adaptive draft depth (XEN_ADAPTIVE_DEPTH): a log line each time it changes the depth or the drafter layers used at a stream count, with the tokens per millisecond before and after.\n\nTakes: nothing measurable.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_TRIAL_ROUTE_LOG",
+   "default": "",
+   "flag": "",
+   "help": "Trained page selection diagnostic: one log line per stream per verifier step with the route its attention took and why: covered or covered-tree (selected), short (under the threshold), incomplete (history missing, e.g. resumed from the cache), tree (tree steps without XEN_TRAINED_QSA_TREE), mixed.\n\nTakes: - decode speed (very verbose). Never use it to measure speed.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_PACK_CHECK",
+   "default": "",
+   "flag": "",
+   "help": "Trained page selection diagnostic: for the first N steps on card 0, reads back the packed attention entries and checks them against a host reference; the log reports mismatches.\n\n0  off (the default)\n\nTakes: - decode speed during the checked steps (waits on the card).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_QSA_SCORE_CHECK",
+   "default": "",
+   "flag": "",
+   "help": "Trained page selection diagnostic: for the first N XMX scoring passes on card 0, also computes the scores with the vector scorer and logs how far the two differ.\n\n0  off (the default)\n\nNeeds: XEN_QSA_XMX_SCORE 1 and XEN_TRAINED_QSA_POOL_FP16 1.\nTakes: - decode speed during the checked steps.",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_DENSE_ONEDNN_LOG",
+   "default": "",
+   "flag": "",
+   "help": "qwen38 diagnostic for the oneDNN prompt GEMMs of the dense trunk (XEN_PREFILL_GEMM onednn): one line per new matrix shape saying whether oneDNN or the engine's own kernel runs it (oneDNN is kept only where it gives the engine's bits).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_DENSE_ONEDNN_SLOTS",
+   "default": "",
+   "flag": "",
+   "help": "qwen38, oneDNN prompt GEMMs of the dense trunk: how many repacked weight matrices stay cached on each card.\n\nempty  4 (the default)\n\nMore: + fewer repacks during long prompts; - VRAM (one largest int8 matrix per slot).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_PF_ONEDNN_SLOTS",
+   "default": "",
+   "flag": "",
+   "help": "The int4 prompt GEMMs on oneDNN (XEN_PREFILL_GEMM onednn): how many repacked int4 weight matrices stay cached on each card.\n\nempty  2 (the default)\n\nMore: + fewer repacks per prompt call; - VRAM (one repacked matrix per slot).",
+   "options": [],
+   "type": "text",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  },
+  {
+   "env": "XEN_UNCOMPRESSED",
+   "default": "",
+   "flag": "",
+   "help": "Which device memory the server asks the driver to keep uncompressed. The driver may compress device memory (compute runtime 26.35 and 26.44 do on cards with peer access under Linux 7.2.7 and later); the mailboxes the other cards store into and load from must not be compressed, the rest may be.\n\nempty  the mailboxes (the default; peer is the same)\nall  every device allocation the engine makes through Level Zero\nnone  none, the mailboxes included (the driver's choice everywhere)\n\nOutput: the same. none relies on each mailbox's IPC export, which has the runtime decompress it. A test switch: compressed against uncompressed memory.",
+   "options": [
+    "empty",
+    "all",
+    "none"
+   ],
+   "type": "select",
+   "section": "Diagnostic switches",
+   "origin": "docs",
+   "default_known": false
+  }
+ ],
+ "cli_flags": [
+  {
+   "name": "--model",
+   "arg": "DIR"
+  },
+  {
+   "name": "--chat-template",
+   "arg": "auto|builtin|jinja|FILE"
+  },
+  {
+   "name": "--host",
+   "arg": "H"
+  },
+  {
+   "name": "--port",
+   "arg": "P"
+  },
+  {
+   "name": "--served-model-name",
+   "arg": "S"
+  },
+  {
+   "name": "--stub",
+   "arg": ""
+  },
+  {
+   "name": "--plan",
+   "arg": ""
+  },
+  {
+   "name": "--report-launch",
+   "arg": ""
+  },
+  {
+   "name": "--stub-step-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--stub-tokens-per-step",
+   "arg": "N"
+  },
+  {
+   "name": "--slots",
+   "arg": "N"
+  },
+  {
+   "name": "--context",
+   "arg": "N"
+  },
+  {
+   "name": "--max-output-tokens",
+   "arg": "N"
+  },
+  {
+   "name": "--kv-pool-tokens",
+   "arg": "auto|N"
+  },
+  {
+   "name": "--kv",
+   "arg": "int8|bf16|int8-v4|int8-v4h"
+  },
+  {
+   "name": "--kv-split",
+   "arg": "heads|tokens"
+  },
+  {
+   "name": "--reserve",
+   "arg": "GIB"
+  },
+  {
+   "name": "--tp",
+   "arg": "1|2|4"
+  },
+  {
+   "name": "--card",
+   "arg": "N"
+  },
+  {
+   "name": "--emu-card",
+   "arg": "off|b65|b60|b50"
+  },
+  {
+   "name": "--launch-profile",
+   "arg": "auto|b70|b65|b60|b50"
+  },
+  {
+   "name": "--wire",
+   "arg": "bf16|fp32|int8"
+  },
+  {
+   "name": "--prefill-wire",
+   "arg": "auto|bf16|fp32"
+  },
+  {
+   "name": "--decode-wire",
+   "arg": "auto|bf16|fp32"
+  },
+  {
+   "name": "--decode-moe-wire",
+   "arg": "auto|bf16|fp32"
+  },
+  {
+   "name": "--rows32-from",
+   "arg": "0|2..6"
+  },
+  {
+   "name": "--yarn-tiers",
+   "arg": "on|off"
+  },
+  {
+   "name": "--threads",
+   "arg": "N"
+  },
+  {
+   "name": "--graphs",
+   "arg": "0|1"
+  },
+  {
+   "name": "--prefill-chunk",
+   "arg": "N"
+  },
+  {
+   "name": "--prefill-stall-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--prefill-part-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--prefill-merge",
+   "arg": "1..16"
+  },
+  {
+   "name": "--prefill-burst-min",
+   "arg": "N"
+  },
+  {
+   "name": "--prefill-burst-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--prefill-group-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--prefill-attn",
+   "arg": "auto|exact|fast|int8|int8-fast|onednn"
+  },
+  {
+   "name": "--prefill-w4",
+   "arg": "exact|dequant|a8"
+  },
+  {
+   "name": "--prefill-gemm",
+   "arg": "onednn|onednn-all|esimd"
+  },
+  {
+   "name": "--attn-tail",
+   "arg": "0|1|2"
+  },
+  {
+   "name": "--prefill-short",
+   "arg": "0..32"
+  },
+  {
+   "name": "--prefill-gemm-rows",
+   "arg": "128..4096"
+  },
+  {
+   "name": "--prefill-a8-keep",
+   "arg": "SPEC"
+  },
+  {
+   "name": "--prefill-a8-body",
+   "arg": "auto|slm|direct"
+  },
+  {
+   "name": "--prefill-moe",
+   "arg": "auto|w4a8|w4a16|w4a16-fast|w8a16"
+  },
+  {
+   "name": "--prefill-dense",
+   "arg": "w8a8|w8a8-row|w8a16"
+  },
+  {
+   "name": "--prefill-cold-stage",
+   "arg": "N"
+  },
+  {
+   "name": "--prefill-fetch",
+   "arg": "N"
+  },
+  {
+   "name": "--prefill-graphs",
+   "arg": "0|1"
+  },
+  {
+   "name": "--kv-lend",
+   "arg": "on|off"
+  },
+  {
+   "name": "--kv-lend-keep",
+   "arg": "N"
+  },
+  {
+   "name": "--kv-lend-park-s",
+   "arg": "S"
+  },
+  {
+   "name": "--kv-lend-pressure",
+   "arg": "kv|lru|idle"
+  },
+  {
+   "name": "--kv-lend-grace-s",
+   "arg": "S"
+  },
+  {
+   "name": "--expert-exchange",
+   "arg": "on|off"
+  },
+  {
+   "name": "--lm-head",
+   "arg": "auto|int8|int4|int4-rescore"
+  },
+  {
+   "name": "--lm-head-tiles",
+   "arg": "1..32"
+  },
+  {
+   "name": "--draft-head",
+   "arg": "auto|int8|int4"
+  },
+  {
+   "name": "--decode-moe",
+   "arg": "auto|w4a8|w4a16|w8a16"
+  },
+  {
+   "name": "--gdn-w4",
+   "arg": "int8|int4|int4-qkvz"
+  },
+  {
+   "name": "--w4-tensors",
+   "arg": "PAT,PAT"
+  },
+  {
+   "name": "--w4-mse",
+   "arg": "0|1"
+  },
+  {
+   "name": "--w4-rot",
+   "arg": "0|1"
+  },
+  {
+   "name": "--w4-items",
+   "arg": "512|1024"
+  },
+  {
+   "name": "--attn-select",
+   "arg": "0|32..4096"
+  },
+  {
+   "name": "--select-heads",
+   "arg": "auto|same"
+  },
+  {
+   "name": "--prefill-select",
+   "arg": "0|32..4096"
+  },
+  {
+   "name": "--decode-attn",
+   "arg": "auto|exact|fast|int8|int8-fast"
+  },
+  {
+   "name": "--decode-w4",
+   "arg": "exact|a8"
+  },
+  {
+   "name": "--hot",
+   "arg": "N"
+  },
+  {
+   "name": "--hot-rank",
+   "arg": "FILE"
+  },
+  {
+   "name": "--moe-cpu",
+   "arg": "off|auto|avx512|avx2"
+  },
+  {
+   "name": "--moe-cpu-threads",
+   "arg": "N"
+  },
+  {
+   "name": "--moe-cpu-cores",
+   "arg": "A,B"
+  },
+  {
+   "name": "--moe-cpu-pct",
+   "arg": "P"
+  },
+  {
+   "name": "--moe-cpu-min-rows",
+   "arg": "N"
+  },
+  {
+   "name": "--moe-cpu-min-cold",
+   "arg": "N"
+  },
+  {
+   "name": "--moe-cpu-timeout-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--mtp",
+   "arg": "DIR"
+  },
+  {
+   "name": "--ple-dir",
+   "arg": "DIR"
+  },
+  {
+   "name": "--mtp-depth",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter",
+   "arg": "0|1"
+  },
+  {
+   "name": "--draft-vocab",
+   "arg": "K"
+  },
+  {
+   "name": "--drafter-model",
+   "arg": "DIR"
+  },
+  {
+   "name": "--drafter-defer",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-cut",
+   "arg": "P"
+  },
+  {
+   "name": "--drafter-tree",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-tree-seqs",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-tree-noise",
+   "arg": "auto|on|off"
+  },
+  {
+   "name": "--step-rows",
+   "arg": "0|8|16|32|64|128"
+  },
+  {
+   "name": "--seg-rows",
+   "arg": "8|16"
+  },
+  {
+   "name": "--draft-depths",
+   "arg": "D1,D2,.."
+  },
+  {
+   "name": "--drafter-wide",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-tree-wide",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-mtp-from",
+   "arg": "N"
+  },
+  {
+   "name": "--drafter-int4",
+   "arg": "0|1"
+  },
+  {
+   "name": "--q38-drafter-int4",
+   "arg": "0|1"
+  },
+  {
+   "name": "--drafter-feat-shift",
+   "arg": "0|1"
+  },
+  {
+   "name": "--drafter-feat-tap",
+   "arg": "0|1"
+  },
+  {
+   "name": "--moe-topk",
+   "arg": "0|1..16"
+  },
+  {
+   "name": "--moe-topk-norm",
+   "arg": "none|token_alpha"
+  },
+  {
+   "name": "--adaptive-depth",
+   "arg": "0|1"
+  },
+  {
+   "name": "--unequal-segments",
+   "arg": "0|1"
+  },
+  {
+   "name": "--lookup",
+   "arg": "0|2..8"
+  },
+  {
+   "name": "--conf-rows",
+   "arg": "0|1"
+  },
+  {
+   "name": "--lora",
+   "arg": "DIR"
+  },
+  {
+   "name": "--prefix-cache",
+   "arg": "0|1"
+  },
+  {
+   "name": "--prefix-cache-gib",
+   "arg": "F"
+  },
+  {
+   "name": "--prefix-mark-min",
+   "arg": "N"
+  },
+  {
+   "name": "--prefix-live",
+   "arg": "0|1"
+  },
+  {
+   "name": "--pc-mark-last",
+   "arg": "0|1"
+  },
+  {
+   "name": "--pc-slot-reserve",
+   "arg": "0|1"
+  },
+  {
+   "name": "--kv-spill-dir",
+   "arg": "DIR"
+  },
+  {
+   "name": "--kv-spill-gib",
+   "arg": "F"
+  },
+  {
+   "name": "--kv-spill-records",
+   "arg": "N"
+  },
+  {
+   "name": "--kv-spill-min-tokens",
+   "arg": "N"
+  },
+  {
+   "name": "--thinking-budget",
+   "arg": "N"
+  },
+  {
+   "name": "--thinking-budget-table",
+   "arg": "TABLE"
+  },
+  {
+   "name": "--thinking-end-str",
+   "arg": "STR"
+  },
+  {
+   "name": "--vision",
+   "arg": "0|1"
+  },
+  {
+   "name": "--vision-max-pixels",
+   "arg": "N"
+  },
+  {
+   "name": "--vision-images",
+   "arg": "N"
+  },
+  {
+   "name": "--media-urls",
+   "arg": "0|1"
+  },
+  {
+   "name": "--media-domains",
+   "arg": "LIST"
+  },
+  {
+   "name": "--media-timeout",
+   "arg": "S"
+  },
+  {
+   "name": "--vision-ffmpeg",
+   "arg": "PATH"
+  },
+  {
+   "name": "--video-max-pixels",
+   "arg": "N"
+  },
+  {
+   "name": "--video-fps",
+   "arg": "F"
+  },
+  {
+   "name": "--temperature",
+   "arg": "X"
+  },
+  {
+   "name": "--top-p",
+   "arg": "X"
+  },
+  {
+   "name": "--top-k",
+   "arg": "N"
+  },
+  {
+   "name": "--min-p",
+   "arg": "X"
+  },
+  {
+   "name": "--presence-penalty",
+   "arg": "X"
+  },
+  {
+   "name": "--repetition-penalty",
+   "arg": "X"
+  },
+  {
+   "name": "--effort-raise",
+   "arg": "0|1"
+  },
+  {
+   "name": "--preset-default",
+   "arg": "off|fast"
+  },
+  {
+   "name": "--default-thinking",
+   "arg": "on|off|low|high|xhigh"
+  },
+  {
+   "name": "--repetition-detection",
+   "arg": "SPEC"
+  },
+  {
+   "name": "--markup-guard",
+   "arg": "0|1"
+  },
+  {
+   "name": "--warmup",
+   "arg": "0|1"
+  },
+  {
+   "name": "--sample-threads",
+   "arg": "N"
+  },
+  {
+   "name": "--max-queue",
+   "arg": "N"
+  },
+  {
+   "name": "--max-body-bytes",
+   "arg": "N"
+  },
+  {
+   "name": "--wsl",
+   "arg": "auto|on|off"
+  },
+  {
+   "name": "--wsl-keepalive-s",
+   "arg": "S"
+  },
+  {
+   "name": "--queue-policy",
+   "arg": "fifo|sjf"
+  },
+  {
+   "name": "--queue-aging",
+   "arg": "S"
+  },
+  {
+   "name": "--queue-timeout",
+   "arg": "S"
+  },
+  {
+   "name": "--idle-timeout",
+   "arg": "S"
+  },
+  {
+   "name": "--sse-keepalive-ms",
+   "arg": "MS"
+  },
+  {
+   "name": "--cors-origin",
+   "arg": "O"
+  },
+  {
+   "name": "--api-key-file",
+   "arg": "FILE"
+  },
+  {
+   "name": "--allow-insecure-bind",
+   "arg": ""
+  },
+  {
+   "name": "--model-alias",
+   "arg": "A,B"
+  },
+  {
+   "name": "--log-interval",
+   "arg": "S"
   }
  ]
 }

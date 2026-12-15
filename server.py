@@ -1984,6 +1984,79 @@ def flags_db() -> dict:
     except Exception:  # noqa: BLE001
         return {"flags": [], "error": "flags_db.json missing - run build_flags_db.py"}
 
+_FLAGS_CACHE: dict = {"sig": None, "db": None}
+
+
+def _src_sig() -> tuple:
+    """(docs mtime, options.cpp mtime) - the refresh cache's invalidation key."""
+    import build_flags_db as bfd
+
+    def mt(p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return -1.0
+
+    return (mt(bfd.DEFAULT_MD), mt(bfd.DEFAULT_CLI))
+
+
+_FLAGS_LOCK = threading.Lock()  # serialises refreshes: one consistent cache state
+
+
+def flags_served() -> tuple:
+    """The catalogue /api/flags serves. Fast stat path while the cache matches
+    the source signature; on first panel access after a source change (or with
+    an empty cache) discovery runs once - never inside state polling."""
+    sig = _src_sig()
+    if _FLAGS_CACHE["sig"] == sig and _FLAGS_CACHE["db"] is not None:
+        return _FLAGS_CACHE["db"], True
+    db = flags_refresh()
+    if "refresh_error" in db:
+        return db, False
+    return db, True
+
+
+def flags_refresh() -> dict:
+    """On-demand discovery: regenerate the catalogue from the installed engine
+    docs + CLI cross-check, cached until a source changes. On any error - or an
+    empty/obviously incomplete parse - the last valid catalogue is kept (bundled
+    fallback when none is cached). Never writes repository files and never
+    touches user overrides."""
+    with _FLAGS_LOCK:
+        import build_flags_db as bfd
+        sig = _src_sig()
+        if _FLAGS_CACHE["sig"] == sig and _FLAGS_CACHE["db"] is not None:
+            return _FLAGS_CACHE["db"]
+        try:
+            db = bfd.build(bfd.DEFAULT_MD, bfd.DEFAULT_CLI)
+        except Exception as e:  # noqa: BLE001
+            last = _FLAGS_CACHE["db"] or flags_db()
+            return {**last, "refresh_error": str(e)}
+        prev = (_FLAGS_CACHE["db"] or {}).get("count") or 0
+        if not db["flags"] or (prev and db["count"] * 2 < prev):
+            # empty or obviously incomplete parse: keep the last valid catalogue
+            last = _FLAGS_CACHE["db"] or flags_db()
+            return {**last, "refresh_error":
+                    f"parsed {db['count']} of {prev} parameters - refusing"}
+        _FLAGS_CACHE.update(sig=sig, db=db)
+        return db
+
+
+def build_provenance(build: str) -> dict:
+    """Checkout revision, generated build revision (the build dir's build_rev.cpp)
+    and verified binary revision. The generated source metadata is detected, not
+    verified executable provenance - verifying would require reading the binary
+    itself, so compatibility stays conservative (verified: None)."""
+    gen = None
+    try:
+        txt = (BLINE / build / "tools" / "build_rev.cpp").read_text(errors="replace")
+        m = re.search(r'build_rev\(\)\s*\{\s*return\s+"([^"]+)"', txt)
+        gen = m.group(1) if m else None
+    except OSError:
+        pass
+    return {"checkout_rev": engine_rev(), "generated_rev": gen,
+            "verified_binary_rev": None}
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet
@@ -2024,7 +2097,10 @@ class Handler(BaseHTTPRequestHandler):
                         "cmd": cmd_preview(settings()), "env": env_overrides(settings())})
             return
         if path == "/api/flags":
-            self._json({**flags_db(), "overrides": settings().get("overrides", {})})
+            db, fresh = flags_served()
+            self._json({**db, "overrides": settings().get("overrides", {}),
+                        "fresh": fresh,
+                        "cli_count": len(db.get("cli_flags") or [])})
             return
         if path == "/api/log":
             self._json({"log": tail_file(SERVE_LOG, int(q.get("n", ["120"])[0]))})
@@ -2191,16 +2267,26 @@ class Handler(BaseHTTPRequestHandler):
                 b = str(cand.get("build") or "build")
                 exe = ((BLINE / b / "xenithium-server").is_file()
                        if BLINE.is_dir() else None)
-                em = {"build": b, "exe": exe, "rev": engine_rev(),
-                      "binary_rev": None}  # no build tracking: provenance unknown
+                prov = build_provenance(b)
+                em = {"build": b, "exe": exe, "rev": prov["checkout_rev"],
+                      "generated_rev": prov["generated_rev"],
+                      "binary_rev": prov["verified_binary_rev"]}
                 checks = evaluate_compatibility(cand, hw, mm, dm, em)
                 self._json({"ok": True, "status": compat_overall(checks),
                             "checks": checks, "hardware": hw, "model": mm,
-                            "drafter": dm,
+                            "drafter": dm, "engine": em,
                             "unknown": [c["id"] for c in checks
                                         if c["severity"] == "unknown"]})
             except ValueError as e:
                 self._json({"ok": False, "message": str(e)}, 400)
+        elif path == "/api/flags/refresh":
+            db = flags_refresh()
+            err = db.pop("refresh_error", None)
+            self._json({"ok": err is None, "message": err or "",
+                        "source": db.get("source"), "count": db.get("count"),
+                        "flags": db.get("flags", []),
+                        "cli_flags": db.get("cli_flags", []),
+                        "overrides": settings().get("overrides", {})})
         elif path == "/api/presets/delete":
             user = []
             try:
