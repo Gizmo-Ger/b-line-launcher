@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [gizmo-ger/main]
+  pull_request:
+    branches: [gizmo-ger/main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Regression tests
+        run: python -m unittest discover -v
+      - name: Compile project and test files
+        run: python -m py_compile server.py build_flags_db.py test_*.py
+
+  frontend-data:
+    name: Frontend, data and whitespace
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the push-event base (github.event.before) must exist locally
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Inline JavaScript syntax
+        run: |
+          python3 - <<'EOF'
+          import re, subprocess, sys, tempfile, os
+          html = open("index.html", encoding="utf-8").read()
+          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+          if not scripts:
+              sys.exit("no inline script block found in index.html")
+          for i, s in enumerate(scripts):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
+                                               encoding="utf-8") as f:
+                  f.write(s)
+                  name = f.name
+              r = subprocess.run(["node", "--check", name], capture_output=True)
+              os.unlink(name)
+              if r.returncode:
+                  sys.stderr.write(r.stderr.decode())
+                  sys.exit(f"inline script block {i}: syntax error")
+              print(f"inline script block {i}: OK")
+          EOF
+      - name: flags_db.json validation
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+          from pathlib import Path
+          db = json.load(open("flags_db.json", encoding="utf-8"))
+          flags = db.get("flags")
+          assert isinstance(flags, list) and flags, "flags_db.json: flags missing/empty"
+          for f in flags:
+              assert str(f.get("env", "")).startswith("XEN_"), f
+              for k in ("default", "help", "type", "section"):
+                  assert k in f, (f.get("env"), k)
+          bad = []
+          home = str(Path.home())
+          def walk(x):
+              if isinstance(x, str):
+                  if "/home/" in x or home in x:
+                      bad.append(x)
+              elif isinstance(x, dict):
+                  for v in x.values():
+                      walk(v)
+              elif isinstance(x, list):
+                  for v in x:
+                      walk(v)
+          walk(db)
+          assert not bad, f"personal paths in flags_db.json: {bad[:3]}"
+          print(f"flags_db.json OK ({len(flags)} flags, no personal paths)")
+          EOF
+      - name: git diff --check against the event base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin \
+              "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            git diff --check "origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "push" ] \
+               && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            git diff --check "${{ github.event.before }}"
+          else
+            echo "no base revision to compare - skipped"
+          fi
