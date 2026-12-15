@@ -70,6 +70,12 @@ button:not(:disabled):active{transform:translateY(1px); filter:brightness(1.3)}
 #stopBtn:hover{background:rgba(248,81,73,.24); border-color:rgba(248,81,73,.75)}
 .quicklaunch-btn{background:rgba(210,153,34,.2); border-color:var(--orange); color:var(--orange)}
 .free-vram-btn{background:rgba(63,185,80,.12); border-color:rgba(63,185,80,.45); color:var(--green)}
+.compat-dot{cursor:pointer;font-size:.85em;margin-left:6px}
+.compat-dot.compatible{color:var(--green)}
+.compat-dot.warning{color:var(--orange)}
+.compat-dot.incompatible{color:var(--red)}
+.compat-dot.unknown{color:var(--text-dim)}
+.compat-row{margin:3px 0;font-size:12px}
 button:disabled{opacity:.45; cursor:not-allowed}
 .launch-wrap{position:relative; display:inline-block}
 .launch-chev{font-size:9px; opacity:.8}
@@ -274,7 +280,8 @@ pre{margin:0; background:var(--bg); border:1px solid var(--border); border-radiu
     </div>
 
     <div class="panel">
-      <h2>Launch</h2>
+      <h2>Launch <span id="compatDot" class="compat-dot unknown" title="compatibility (click for details)" onclick="toggleCompat()">●</span></h2>
+      <div id="compatDetail" class="note" style="display:none"></div>
       <div class="buttons">
         <button id="freeRamBtn" class="free-vram-btn" onclick="openFreeRam()">Free RAM</button>
         <span class="launch-wrap">
@@ -689,6 +696,7 @@ async function saveSettings(){
   _launchCleared = false;
   const d = await api("/api/settings", collect());
   fill(d.settings);
+  queueCompat();
   return d.settings;
 }
 
@@ -857,7 +865,32 @@ async function applyPreset(i){
   if (!d.ok) { toast("apply failed", d.message, true); return; }
   await loadFlags();
   await load();
+  queueCompat();
   toast("preset applied", p.name);
+}
+
+let compatSeq = 0, compatTimer = null, compatOpen = false, compatData = null;
+async function refreshCompat(){
+  const seq = ++compatSeq;
+  let d;
+  try { d = await api("/api/compat", collect()); }
+  catch (e) { if (seq === compatSeq) renderCompat({status: "unknown", checks: []}); return; }
+  if (seq !== compatSeq) return;  // stale response: a newer request is in flight
+  renderCompat(d);
+}
+function renderCompat(d){
+  compatData = d;
+  const dot = $("compatDot");
+  if (dot) dot.className = "compat-dot " + (d.status || "unknown");
+  if (dot) dot.title = "compatibility: " + (d.status || "unknown") + " (click for details)";
+  if (compatOpen) $("compatDetail").innerHTML =
+    (d.checks || []).map(c => `<div class="compat-row"><b>${c.id}</b> [${c.severity}] ${c.message}${c.evidence ? ` <i>(${c.evidence})</i>` : ""}</div>`).join("") || "no checks";
+}
+function queueCompat(){ clearTimeout(compatTimer); compatTimer = setTimeout(refreshCompat, 400); }
+function toggleCompat(){
+  compatOpen = !compatOpen;
+  $("compatDetail").style.display = compatOpen ? "" : "none";
+  if (compatOpen) renderCompat(compatData || {status: "unknown", checks: []});
 }
 async function savePreset(){
   const name = prompt("preset name", "my preset");
@@ -1127,16 +1160,19 @@ $("flagList").addEventListener("change", e=>{
 $("buildSelect").addEventListener("change", async ()=>{
   const b = $("buildSelect").value;
   await api("/api/settings", {build: b});
+  queueCompat();
   toast("build set", b, false);
   await load();
 });
 $("modelSelect").addEventListener("change", async ()=>{
   await api("/api/settings", {model: $("modelSelect").value});
+  queueCompat();
   await load();
 });
-function pickModel(p){ return api("/api/settings", {model: p}).then(load); }
+function pickModel(p){ return api("/api/settings", {model: p}).then(async ()=>{ await load(); queueCompat(); }); }
 loadFlags();
 load();
+queueCompat();
 setInterval(load, 4000);
 </script>
 </body>

@@ -1047,6 +1047,469 @@ def system_info() -> dict:
     return info
 
 
+# ------------------------------------------------------- compatibility
+
+_HW_CACHE: dict = {"t": 0.0, "v": None}
+_HW_TTL = 60.0
+_META_CACHE: dict = {}
+
+# Engine ISA requirements (src/kernels/moe/moe_cpu.cpp moe_cpu_detect):
+# avx512 = avx512f+bw+vl+bf16, avx2 = avx2+fma+f16c; other modes are refused at load.
+_MOE_CPU_ISA = {
+    "avx512": ("avx512f", "avx512bw", "avx512vl", "avx512bf16"),
+    "avx2": ("avx2", "fma", "f16c"),
+}
+_MOE_CPU_MODES = ("off", "auto") + tuple(_MOE_CPU_ISA)
+# Hard context cap and trained lengths (docs/server-env.md XEN_CONTEXT): past the
+# trained length the engine switches on YaRN; 1048576 is the cap and the load
+# refuses a limit whose KV does not fit the cards.
+_CTX_CAP = 1048576
+# Vision on one card needs XEN_RESERVE >= 1.6 (scripts/b70/serve-1card.sh:19-21,
+# docs/b70-cookbook.md:232): with the 0.25 default the first long prompt crashed.
+_VISION_RESERVE_MIN = 1.6
+
+
+def _float_or_none(v):
+    try:
+        return float(str(v).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def hardware_info(force: bool = False) -> dict:
+    """Static host facts for the compatibility evaluator: CPU ISA flags, physical/
+    logical cores, compute GPUs (BMC adapters excluded) with PCI ids, RAM. The VRAM
+    query stays dynamic (vram_state caches on its own); None means unknown - never
+    guessed from a PCI id. Cached for _HW_TTL: the UI must not re-probe every poll."""
+    now = time.time()
+    if not force and _HW_CACHE["v"] is not None and now - _HW_CACHE["t"] < _HW_TTL:
+        return _HW_CACHE["v"]
+    hw: dict = {"cpu": "", "isa": [], "avx2": None, "avx512_bf16": None,
+                "cores_phys": None, "cores_logic": None, "ram_total_gb": None,
+                "ram_avail_gb": None, "gpus": [], "gpu_count": None, "vram": None}
+    try:
+        ci = Path("/proc/cpuinfo").read_text()
+        m = re.search(r"model name\s*: (.+)", ci)
+        hw["cpu"] = m.group(1).strip() if m else ""
+        line = next((l for l in ci.splitlines() if l.startswith("flags")), None)
+        if line is not None:
+            flags = set(line.split(":", 1)[1].split())
+            hw["isa"] = sorted(f for f in flags
+                               if f.startswith("avx") or f in ("fma", "f16c"))
+            hw["avx2"] = all(f in flags for f in _MOE_CPU_ISA["avx2"])
+            hw["avx512_bf16"] = all(f in flags for f in _MOE_CPU_ISA["avx512"])
+        c = re.search(r"cpu cores\s*: (\d+)", ci)
+        hw["cores_phys"] = int(c.group(1)) if c else None
+        hw["cores_logic"] = os.cpu_count()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mem = Path("/proc/meminfo").read_text()
+        total = int(re.search(r"MemTotal:\s+(\d+)", mem).group(1)) * 1024
+        avail = int(re.search(r"MemAvailable:\s+(\d+)", mem).group(1)) * 1024
+        hw["ram_total_gb"] = round(total / 1e9, 1)
+        hw["ram_avail_gb"] = round(avail / 1e9, 1)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rc, out = sh(["lspci", "-nn"], timeout=8)
+        gpus = []
+        if rc == 0:
+            for line in out.splitlines():
+                if ("Display" in line or "VGA" in line) and \
+                        not re.search(r"ASPEED|Matrox", line, re.I):
+                    m = re.search(r"\[([0-9a-f]{4}:[0-9a-f]{4})\]", line)
+                    gpus.append({"pci": m.group(1) if m else "",
+                                 "name": line.split(": ", 1)[-1].strip()})
+        hw["gpus"] = gpus
+        hw["gpu_count"] = len(gpus)
+    except Exception:  # noqa: BLE001
+        pass
+    hw["vram"] = vram_state()  # None when the helper is missing: unknown, not zero
+    _HW_CACHE["t"] = now
+    _HW_CACHE["v"] = hw
+    return hw
+
+
+def _cached_meta(kind: str, path: Path, collect) -> dict:
+    """Checkpoint metadata cached per (path, config mtime): /api/compat must not
+    re-scan the filesystem on every call."""
+    try:
+        mtime = (path / "config.json").stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    key = (kind, str(path), mtime)
+    hit = _META_CACHE.get(key)
+    if hit is not None:
+        return hit
+    meta = collect(path)
+    if len(_META_CACHE) > 64:
+        _META_CACHE.pop(next(iter(_META_CACHE)))
+    _META_CACHE[key] = meta
+    return meta
+
+
+def model_meta(path: Path) -> dict:
+    """Confirmed checkpoint metadata from the files themselves. Absent values are
+    unknown - never inferred from the directory name. MTP artifact presence is
+    recorded, but it is not proof of runtime compatibility."""
+    def collect(p: Path) -> dict:
+        meta: dict = {"path": str(p), "config": False, "baked": False, "gguf": 0,
+                      "mtp": False, "mtp_artifacts": []}
+        try:
+            cfg = json.loads((p / "config.json").read_text())
+        except (OSError, ValueError):
+            return meta
+        meta["config"] = True
+        meta["architectures"] = cfg.get("architectures") or []
+        meta["model_type"] = cfg.get("model_type")
+        q = cfg.get("quantization_config") or {}
+        meta["quant"] = (q.get("quant_method") or q.get("format")) \
+            if isinstance(q, dict) else None
+        t = cfg.get("text_config") or cfg
+        meta["moe"] = "moe" in str(meta["model_type"] or "").lower() \
+            or "num_experts" in t
+        meta["experts"] = t.get("num_experts")
+        meta["experts_active"] = t.get("num_experts_per_tok")
+        meta["max_position_embeddings"] = t.get("max_position_embeddings")
+        meta["vision"] = bool(cfg.get("vision_config"))
+        meta["baked"] = bool(list(p.glob("*.safetensors")))
+        try:
+            meta["gguf"] = len(list(p.glob("*.gguf")))
+        except OSError:
+            pass
+        try:
+            meta["mtp_artifacts"] = sorted(d.name for d in (p / "runtime").iterdir()
+                                           if d.name.startswith("mtp"))
+        except OSError:
+            pass
+        meta["mtp"] = bool(meta["mtp_artifacts"])
+        return meta
+
+    return _cached_meta("model", path, collect)
+
+
+def drafter_meta(path: Path) -> dict:
+    """Drafter checkpoint metadata. Confirmed engine facts only: a DFlash drafter is
+    the documented Qwen4 lane; a DSpine signature is refused by the qwen38 loader;
+    without a signature the compatibility stays unknown."""
+    def collect(p: Path) -> dict:
+        meta: dict = {"path": str(p), "config": False, "dflash": False,
+                      "dspine": False, "shards": 0}
+        try:
+            cfg = json.loads((p / "config.json").read_text())
+        except (OSError, ValueError):
+            return meta
+        meta["config"] = True
+        archs = [str(a).lower() for a in (cfg.get("architectures") or [])]
+        meta["architectures"] = cfg.get("architectures") or []
+        meta["dflash"] = any("dflash" in a for a in archs) \
+            or isinstance(cfg.get("dflash_config"), dict)
+        meta["dspine"] = any("dspine" in a for a in archs)
+        try:
+            meta["shards"] = len(list(p.glob("*.safetensors")))
+        except OSError:
+            pass
+        return meta
+
+    return _cached_meta("drafter", path, collect)
+
+
+def _drafter_path_for(s: dict) -> Path | None:
+    """cur_drafter() semantics on an arbitrary settings dict (candidate aware)."""
+    p = str(s.get("drafter_path") or "")
+    if p.strip().lower() == "none":
+        return None
+    if p:
+        return Path(p).expanduser()
+    if "qfn" in str(s.get("model") or MODEL).lower():
+        return (MODELS_DIR / "qfn38-dflash2").expanduser()
+    return DRAFTER
+
+
+_SEV_RANK = {"compatible": 0, "unknown": 1, "warning": 2, "incompatible": 3}
+
+
+# Engine arch module per model_type - an explicit table, no substring guessing.
+# Docs: Qwen4 (qwen4_moe) is served by the qwen38 arch module; qwen35 its own.
+_ARCH_OF = {"qwen4_moe": "qwen38", "qwen38": "qwen38", "qwen35": "qwen35",
+            "llama": "llama", "flint": "flint"}
+# Documented trained lengths per arch (docs/server-env.md XEN_CONTEXT) - distinct
+# from the engine-supported maximum context (_CTX_CAP).
+_ARCH_TRAINED = {"qwen38": 262144, "qwen35": 262144}
+
+_REV_CACHE: dict = {"probed": False, "v": None, "t": 0.0}
+
+
+def engine_rev() -> str | None:
+    """Short git revision of the engine checkout - the source revision the
+    engine-specific rules are derived from. None when it cannot be established."""
+    now = time.time()
+    if _REV_CACHE["probed"] and now - _REV_CACHE["t"] < 300:
+        return _REV_CACHE["v"]
+    rc, out = sh(["git", "-C", str(BLINE), "rev-parse", "--short", "HEAD"],
+                 timeout=8)
+    rev = out.strip() if rc == 0 and out.strip() else None
+    _REV_CACHE.update(probed=True, v=rev, t=now)
+    return rev
+
+
+def evaluate_compatibility(settings: dict, hardware: dict, model: dict,
+                           drafter: dict | None, engine: dict) -> list[dict]:
+    """Pure compatibility evaluation - no I/O, no probes. Only source-confirmed
+    rules; unknown metadata is never treated as compatible or incompatible; VRAM
+    demand is never estimated from checkpoint file sizes (the engine refuses what
+    does not fit at load).
+
+    Engine-behaviour rules are derived from one source revision: without a
+    verifiable engine revision they downgrade to warning, never incompatible."""
+    out: list[dict] = []
+
+    def add(cid: str, cat: str, sev: str, msg: str, ev: str = ""):
+        out.append({"id": cid, "category": cat, "severity": sev,
+                    "message": msg, "evidence": ev})
+
+    hw = hardware or {}
+    ov = (settings or {}).get("overrides") or {}
+    # Verified binary provenance gates the version-dependent rules; the checkout
+    # revision (engine["rev"]) is informational only - a known checkout rev does
+    # not prove the selected executable was built from it. No build tracking yet:
+    # binary_rev stays None, so version-dependent restrictions classify
+    # conservatively (warning, never incompatible).
+    rev = (engine or {}).get("binary_rev")
+
+    def sev_engine(sev: str) -> str:
+        if sev == "incompatible" and not rev:
+            return "warning"
+        return sev
+
+    def ev_engine(ev: str) -> str:
+        return ev if rev else ev + "; engine revision unverified"
+
+    # --- CPU MoE ISA: moe_cpu.cpp moe_cpu_detect + qwen38/model.cpp:3171-3181
+    mode = str(ov.get("XEN_MOE_CPU") or "off").strip().lower()
+    if mode not in _MOE_CPU_MODES:
+        add("moe_cpu_mode", "cpu", sev_engine("incompatible"),
+            f"XEN_MOE_CPU={mode!r} is not off/auto/avx512/avx2",
+            ev_engine("qwen38/model.cpp:3171"))
+    elif mode == "off":
+        add("moe_cpu_isa", "cpu", "compatible", "CPU MoE off",
+            "XEN_MOE_CPU default off")
+    else:
+        isa_known = hw.get("avx2") is not None and hw.get("avx512_bf16") is not None
+        if not isa_known:
+            add("moe_cpu_isa", "cpu", "unknown",
+                "CPU ISA unknown (no cpuinfo flags)", "moe_cpu.cpp:378")
+        elif mode == "auto":
+            if hw["avx512_bf16"] or hw["avx2"]:
+                add("moe_cpu_isa", "cpu", "compatible",
+                    "auto picks the best supported ISA", "moe_cpu.cpp:385")
+            else:
+                add("moe_cpu_isa", "cpu", sev_engine("incompatible"),
+                    "CPU has neither AVX-512 BF16 nor AVX2+FMA",
+                    ev_engine("qwen38/model.cpp:3181"))
+        elif (hw["avx512_bf16"] if mode == "avx512" else hw["avx2"]):
+            add("moe_cpu_isa", "cpu", "compatible", f"{mode} supported",
+                "moe_cpu.cpp:383-384")
+        else:
+            add("moe_cpu_isa", "cpu", sev_engine("incompatible"),
+                f"XEN_MOE_CPU={mode} refused: CPU lacks {'+'.join(_MOE_CPU_ISA[mode])}",
+                ev_engine("qwen38/model.cpp:3181"))
+    # TP4 splits experts into 32-column quarters the CPU kernels cannot read
+    if str(ov.get("XEN_Q38_TP") or "") == "4" and mode != "off":
+        add("moe_cpu_tp4", "cpu", sev_engine("incompatible"),
+            "moe-cpu is incompatible with TP4 (32-column quarters)",
+            ev_engine("qwen38/model.cpp:3175"))
+
+    # --- GPU: host fact, not engine-revision dependent
+    gpus = hw.get("gpu_count")
+    if gpus is None:
+        add("gpu", "hardware", "unknown", "GPU enumeration unavailable",
+            "lspci failed")
+    elif gpus == 0:
+        add("gpu", "hardware", "incompatible",
+            "no compute GPU (only BMC/display adapters)", "docs/install.md:5")
+    else:
+        add("gpu", "hardware", "compatible",
+            f"{gpus} compute GPU(s): " + ", ".join(
+                g.get("name", "?") for g in (hw.get("gpus") or [])),
+            "lspci, BMC excluded")
+    vram = hw.get("vram")
+    if vram is None:
+        add("vram", "hardware", "unknown",
+            "VRAM unknown: vram-state helper not built", "server.py vram_state")
+    else:
+        add("vram", "hardware", "compatible",
+            "VRAM: " + ", ".join(f"{g.get('name', '?')} {g.get('free_gib')}/"
+                                 f"{g.get('total_gib')} GiB free" for g in vram),
+            "vram-state (Level Zero Sysman)")
+
+    # --- RAM is dynamic availability: reported, never an incompatibility
+    if hw.get("ram_total_gb") is None:
+        add("ram", "hardware", "unknown", "RAM info unavailable", "/proc/meminfo")
+    else:
+        add("ram", "hardware", "compatible",
+            f"RAM {hw.get('ram_avail_gb')} GiB available of {hw['ram_total_gb']} GiB",
+            "/proc/meminfo")
+
+    # --- model format: baked checkpoints only, no GGUF loader in the engine
+    if not (model or {}).get("config"):
+        if (model or {}).get("gguf"):
+            add("model_format", "model", sev_engine("incompatible"),
+                "GGUF file present: the engine loads baked checkpoints only",
+                ev_engine("bake.sh; no GGUF loader in src/"))
+        else:
+            add("model_format", "model", "unknown",
+                "no config.json: unbaked or unknown checkpoint layout",
+                "docs/server-env.md XEN_MODEL")
+    else:
+        add("model_format", "model", "compatible",
+            f"baked checkpoint: {model.get('model_type')}, "
+            f"{'MoE' if model.get('moe') else 'dense'}, quant {model.get('quant')}",
+            "config.json")
+
+    # --- context: the engine-supported cap and the trained length are separate
+    ctx = _int_or_none((settings or {}).get("context"))
+    mt = str((model or {}).get("model_type") or "").lower()
+    arch = _ARCH_OF.get(mt)
+    trained = _ARCH_TRAINED.get(arch) if arch else None
+    if ctx is None:
+        add("context_cap", "context", "unknown", "context unreadable", "settings")
+        add("context_trained", "context", "unknown", "context unreadable", "settings")
+    else:
+        if ctx > _CTX_CAP:
+            add("context_cap", "context", sev_engine("incompatible"),
+                f"context {ctx} exceeds the engine-supported maximum {_CTX_CAP}",
+                ev_engine("docs/server-env.md XEN_CONTEXT"))
+        else:
+            add("context_cap", "context", "compatible",
+                f"context {ctx} within the engine cap {_CTX_CAP}",
+                "docs/server-env.md XEN_CONTEXT")
+        if trained and ctx > trained:
+            add("context_trained", "context", "warning",
+                f"context {ctx} past the trained {trained} for {arch}: YaRN "
+                "switches on", "docs/server-env.md XEN_CONTEXT")
+        elif trained:
+            add("context_trained", "context", "compatible",
+                f"context {ctx} within the trained {trained} for {arch}",
+                "docs/server-env.md XEN_CONTEXT")
+        else:
+            add("context_trained", "context", "unknown",
+                f"trained length not documented for model_type {mt!r}",
+                "docs/server-env.md XEN_CONTEXT")
+
+    # --- vision + one card: reserve >= 1.6 is REQUIRED (measured crash)
+    vision = _int_or_none((settings or {}).get("vision"))
+    if vision == 1:
+        if gpus is None:
+            add("vision_reserve", "memory", "unknown",
+                "GPU count unknown", "lspci")
+        elif gpus == 1:
+            reserve = _float_or_none((settings or {}).get("reserve"))
+            if reserve is None:
+                add("vision_reserve", "memory", "unknown",
+                    "reserve unreadable", "settings")
+            elif reserve < _VISION_RESERVE_MIN:
+                add("vision_reserve", "memory", sev_engine("incompatible"),
+                    f"vision on one card requires reserve >= {_VISION_RESERVE_MIN} "
+                    f"(got {reserve}): long prompts crashed at the 0.25 default",
+                    ev_engine("serve-1card.sh:19-21; b70-cookbook.md:232"))
+            else:
+                add("vision_reserve", "memory", "compatible",
+                    f"reserve {reserve} >= {_VISION_RESERVE_MIN}",
+                    "serve-1card.sh:19-21")
+        else:
+            add("vision_reserve", "memory", "compatible",
+                "vision on multiple cards: the one-card reserve rule does not apply",
+                "serve-1card.sh:19-21")
+    elif vision == 0:
+        add("vision_reserve", "memory", "compatible", "vision off", "settings")
+    else:
+        add("vision_reserve", "memory", "unknown", "vision unreadable", "settings")
+
+    # --- drafter: format recognition is reported separately from target-model
+    # compatibility; exact model/drafter compatibility stays unknown without
+    # explicit evidence (format + target arch alone do not prove it)
+    dp = str((settings or {}).get("drafter_path") or "").strip()
+    if dp.lower() == "none":
+        dp = ""
+    drafter_on = _int_or_none((settings or {}).get("drafter")) == 1
+    if drafter:
+        if drafter.get("dspine"):
+            add("drafter_format", "drafter", "compatible",
+                "DSpine format recognized", "config.json")
+            if arch == "qwen38":
+                add("drafter_target", "drafter", sev_engine("incompatible"),
+                    "DSpine drafter: the qwen38 loader accepts "
+                    "DFlash2DraftModel only",
+                    ev_engine("BUILTIN 'BEST TUNED QFN + DSpine' (PARKED); "
+                              "qwen38 loader"))
+            else:
+                add("drafter_target", "drafter", "unknown",
+                    "DSpine drafter: affected loaders unconfirmed for this "
+                    "target arch", "qwen38 loader note")
+        elif drafter.get("dflash"):
+            add("drafter_format", "drafter", "compatible",
+                "DFlash format recognized", "config.json")
+            add("drafter_target", "drafter", "unknown",
+                "format + target arch do not prove exact model/drafter "
+                "compatibility; no explicit evidence", "config.json")
+        elif drafter.get("config"):
+            add("drafter_format", "drafter", "unknown",
+                "drafter checkpoint without a DFlash/DSpine signature",
+                "config.json")
+        else:
+            add("drafter_format", "drafter", "unknown",
+                "drafter directory without config.json", "filesystem")
+    elif not dp:
+        if drafter_on and (model or {}).get("mtp"):
+            add("drafter_target", "drafter", "unknown",
+                "MTP artifact present; artifact availability is not proof of "
+                "runtime compatibility", "runtime/mtp*")
+        elif drafter_on:
+            add("drafter_target", "drafter", "warning",
+                "drafter on but no MTP artifact in the checkpoint", "runtime/mtp*")
+        else:
+            add("drafter_target", "drafter", "compatible", "drafter off", "settings")
+    # seg-rows 16 needs a 16-row (DSpine b16) drafter; DFlash2 is 8-block
+    seg = _int_or_none(ov.get("XEN_SEG_ROWS"))
+    if seg == 16 and drafter and drafter.get("dflash") \
+            and not drafter.get("dspine") and arch == "qwen35":
+        add("seg_rows", "drafter", sev_engine("incompatible"),
+            "seg-rows 16 needs a DSpine b16 drafter; DFlash2 runs seg-rows 8",
+            ev_engine("qwen35/model.cpp:314"))
+
+    # --- feat_tap: the engine exits 2 on any value other than 0/1
+    ft = _int_or_none((settings or {}).get("feat_tap"))
+    if ft is not None and ft not in (0, 1):
+        add("feat_tap", "drafter", sev_engine("incompatible"),
+            f"feat_tap {ft} is not 0 or 1: the engine exits 2",
+            ev_engine("docs/server-env.md XEN_DRAFTER_FEAT_TAP"))
+
+    # --- engine build: a confirmed missing binary is incompatible; unavailable
+    # build information stays unknown
+    exe = (engine or {}).get("exe")
+    if exe is True:
+        add("engine_build", "engine", "compatible",
+            f"engine binary present in '{(engine or {}).get('build')}'",
+            "build/xenithium-server")
+    elif exe is False:
+        add("engine_build", "engine", "incompatible",
+            f"selected build '{(engine or {}).get('build')}' has no engine binary",
+            "build/xenithium-server")
+    else:
+        add("engine_build", "engine", "unknown",
+            "build information unavailable", "BLINE")
+
+    return out
+
+
+def compat_overall(checks: list[dict]) -> str:
+    """Worst severity wins; an empty check set is unknown, never green."""
+    return max(checks, key=lambda c: _SEV_RANK.get(c["severity"], 0),
+               default={"severity": "unknown"})["severity"]
+
+
 def hot_experts_from_log():
     """The load line's 'hot experts N of M' - emitted once per start, near the top of
     serve.log (the launcher truncates it at every launch). Returns (hot, total) or (None, None)."""
@@ -1711,6 +2174,33 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "message": str(e)}, 400)
             except OSError as e:
                 self._json({"ok": False, "message": f"config write failed: {e}"}, 500)
+        elif path == "/api/compat":
+            # Candidate-aware, side-effect free: reads settings, probes cached
+            # hardware/metadata, never writes config and never touches the engine.
+            try:
+                s = settings()
+                cand = {**s, **{k: v for k, v in body.items() if k != "overrides"}}
+                if "overrides" in body:
+                    req_ov = _overrides_payload(body)
+                    cand["overrides"] = {**(s.get("overrides") or {}), **req_ov}
+                hw = hardware_info()
+                mpath = Path(str(cand.get("model") or MODEL)).expanduser()
+                mm = model_meta(mpath)
+                dpath = _drafter_path_for(cand)
+                dm = drafter_meta(dpath) if dpath else None
+                b = str(cand.get("build") or "build")
+                exe = ((BLINE / b / "xenithium-server").is_file()
+                       if BLINE.is_dir() else None)
+                em = {"build": b, "exe": exe, "rev": engine_rev(),
+                      "binary_rev": None}  # no build tracking: provenance unknown
+                checks = evaluate_compatibility(cand, hw, mm, dm, em)
+                self._json({"ok": True, "status": compat_overall(checks),
+                            "checks": checks, "hardware": hw, "model": mm,
+                            "drafter": dm,
+                            "unknown": [c["id"] for c in checks
+                                        if c["severity"] == "unknown"]})
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
         elif path == "/api/presets/delete":
             user = []
             try:
