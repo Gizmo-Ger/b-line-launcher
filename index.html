@@ -767,6 +767,10 @@ function render(d){
     metric("RAM", sy.ram_used_gb||0, sy.ram_total_gb||1, `${sy.ram_used_gb||0} / ${sy.ram_total_gb||0} GiB · ${sy.ram_avail_gb||0} free`) +
     vramHtml +
     metric("disk /", (sy.disk_total_gb||1)-(sy.disk_free_gb||0), sy.disk_total_gb||1, `${sy.disk_free_gb||0} GB free of ${sy.disk_total_gb||0}`) +
+    (sv.gpu_telem && sv.gpu_telem[0]
+      ? metric("GPU", sv.gpu_telem[0].busy_pct || 0, 100,
+          `${sv.gpu_telem[0].busy_pct ?? "N/A"}% busy · ${sv.gpu_telem[0].power_w ?? "N/A"} W · ${sv.gpu_telem[0].temp_c ?? "N/A"} °C · ${sv.gpu_telem[0].freq_mhz ?? "N/A"} MHz`)
+      : "") +
     `<div class="hw-gpu"><span class="g1">${(gpuNames[0] || sv.gpu || sy.gpu || "?")}${cards.length>1?` ×${cards.length}`:""} · driver ${sv.driver || "?"}</span>` +
     (gpuNames.length>1?`<span class="g2">${gpuNames.join(" · ")}</span>`:"") +
     `</div>`;
@@ -805,7 +809,9 @@ function render(d){
   $("models").innerHTML = mhtml;
   $("modelNote").textContent = `env file: ${m.env_file}`;
 
-  const num = n => (n||0).toLocaleString();
+  const num = n => n == null ? "N/A" : n.toLocaleString();
+  const tps = (live, last) => live != null ? live.toFixed(1) + " tok/s"
+    : last != null ? last.toFixed(1) + " tok/s (last)" : "N/A";
   const kvPct = (sv.kv_used != null && sv.kv_pool) ? 100*sv.kv_used/sv.kv_pool : 0;
   const kvLvl = kvPct >= 85 ? "crit" : kvPct >= 60 ? "warn" : "ok";
   const acc = sv.accept_pct;
@@ -814,24 +820,28 @@ function render(d){
   const sec = (title, body) => `<div class="live-sec"><div class="live-hd">${title}</div>${body}</div>`;
   $("live").innerHTML =
     sec("Server",
-      `<div class="live-row"><span class="lk"><span class="live-dot ${sv.unit_active?"on":"off"}"></span>${sv.unit_active?"active":"stopped"}</span><span class="lv dim">${sv.model || "-"}</span></div>` +
-      row("Decode", sv.last_tok_s != null ? sv.last_tok_s.toFixed(1) + " tok/s" : "-", sv.last_tok_s != null ? "" : "dim") +
-      row("requests", `${sv.running ?? 0} run / ${sv.waiting ?? 0} wait`) +
-      row("server RSS", sv.rss_gb != null ? sv.rss_gb + " GiB" : "-", sv.rss_gb != null ? "" : "dim")) +
+      `<div class="live-row"><span class="lk"><span class="live-dot ${sv.unit_active?"on":"off"}"></span>${sv.unit_active?"active":"stopped"}${sv.stale?' · <span class="lv dim">stale</span>':""}</span><span class="lv dim">${sv.model || "-"}</span></div>` +
+      row("TTFT", sv.ttft ? sv.ttft.mean + " s (" + (sv.ttft.mean_kind === "estimated" ? "bucket est" : "mean") + ", n=" + sv.ttft.n + ")" : "N/A", sv.ttft ? "" : "dim") +
+      row("slots", sv.slots_active != null ? `${sv.running ?? 0} / ${sv.slots_active}` : (sv.running ?? "N/A") + " run") +
+      row("queue", sv.waiting ?? "N/A") +
+      row("server RSS", sv.rss_gb != null ? sv.rss_gb + " GiB" : "N/A", sv.rss_gb != null ? "" : "dim")) +
     sec("Throughput",
+      row("decode", tps(sv.gen_tps, sv.last_gen_tps)) +
+      row("prefill", tps(sv.prompt_tps, sv.last_prompt_tps)) +
       row("generated", num(sv.generated)) +
       row("prompt tokens", num(sv.prompt)) +
-      row("prefix hits", sv.queries ? `${num(sv.hits)} / ${num(sv.queries)}` : "-", sv.queries ? "" : "dim")) +
+      row("prefix hits", sv.queries ? `${num(sv.hits)} / ${num(sv.queries)}${sv.hit_pct != null ? " (" + sv.hit_pct + "%)" : ""}` : "N/A", sv.queries ? "" : "dim")) +
     sec("Spec decode",
-      row("acceptance", acc != null ? acc + " %" : "-", accCls) +
-      row("tokens / step", sv.tokens_per_step ?? "-", sv.tokens_per_step != null ? "" : "dim") +
+      row("acceptance", acc != null ? acc + " %" : "N/A", accCls) +
+      row("tokens / step", sv.tokens_per_step ?? "N/A", sv.tokens_per_step != null ? "" : "dim") +
       row("spec steps", num(sv.drafts)) +
       row("accepted", num(sv.accepted)) +
-      row("accept by pos", (sv.accept_by_pos||[]).map(v=>v==null?"-":v+"%").join(" / ") || "-", "dim")) +
+      row("accept by pos", (sv.accept_by_pos||[]).map(v=>v==null?"N/A":v+"%").join(" / ") || "N/A", "dim")) +
     sec("Memory",
-      row("KV used", (sv.kv_used != null && sv.kv_pool) ? `${Math.round(sv.kv_used).toLocaleString()} / ${Math.round(sv.kv_pool).toLocaleString()} (${kvPct.toFixed(1)}%)` : "-", sv.kv_used != null ? "" : "dim") +
+      row("KV used", (sv.kv_used != null && sv.kv_pool) ? `${Math.round(sv.kv_used).toLocaleString()} / ${Math.round(sv.kv_pool).toLocaleString()} (${kvPct.toFixed(1)}%)` : "N/A", sv.kv_used != null ? "" : "dim") +
       ((sv.kv_used != null && sv.kv_pool) ? `<div class="live-bar"><i class="${kvLvl}" style="width:${Math.min(100,kvPct)}%"></i></div>` : "") +
-      row("experts", (sv.experts_hot != null && sv.experts_total) ? `${sv.experts_hot.toLocaleString()} / ${sv.experts_total.toLocaleString()}` : "-", sv.experts_hot != null ? "" : "dim") +
+      row("spill", sv.spill_bytes != null ? `${(sv.spill_bytes/1e9).toFixed(1)} GB · ${sv.spill_saves ?? 0} saves` : "N/A", sv.spill_bytes != null ? "" : "dim") +
+      row("experts", (sv.experts_hot != null && sv.experts_total) ? `${sv.experts_hot.toLocaleString()} / ${sv.experts_total.toLocaleString()}` : "N/A", sv.experts_hot != null ? "" : "dim") +
       row("preemptions", sv.preemptions ?? 0, sv.preemptions ? "warn" : ""));
   const fmtK = n => n >= 1e6 ? (n/1e6).toFixed(2)+"M" : n >= 1e3 ? (n/1e3).toFixed(1)+"k" : String(n||0);
   $("tokPill").innerHTML =
@@ -1193,7 +1203,18 @@ async function openStats(){
     ["host RSS", l.rss ? `${l.rss[0]} GiB · ${l.rss[1]} / ${l.rss[2]} GiB free` : "-"],
     ["hot experts", l.hot ? `${l.hot[0]} / ${l.hot[1]}` : "-"],
     ["generated", (sv.generated||0).toLocaleString()],
-    ["acceptance", sv.accept_pct != null ? sv.accept_pct + " %" : "-"],
+    ["acceptance", sv.accept_pct != null ? sv.accept_pct + " % (accepted/draft tokens)" : "N/A"],
+    ["decode tok/s", sv.gen_tps != null ? sv.gen_tps + " (live)" : sv.last_gen_tps != null ? sv.last_gen_tps + " (last measured)" : "N/A"],
+    ["prefill tok/s", sv.prompt_tps != null ? sv.prompt_tps + " (live)" : sv.last_prompt_tps != null ? sv.last_prompt_tps + " (last measured)" : "N/A"],
+    ["TTFT", sv.ttft ? `${sv.ttft.mean} s (${sv.ttft.mean_kind}) · p50 ${sv.ttft.p50 ?? ">bound"} · p95 ${sv.ttft.p95 ?? ">bound"} · n=${sv.ttft.n}` : "N/A"],
+    ["TPOT", sv.tpot ? `${sv.tpot.mean} s (${sv.tpot.mean_kind}) · p50 ${sv.tpot.p50 ?? ">bound"}` : "N/A"],
+    ["e2e", sv.e2e ? `${sv.e2e.mean} s (${sv.e2e.mean_kind}) · p50 ${sv.e2e.p50 ?? ">bound"}` : "N/A"],
+    ["queue", sv.queue ? `${sv.queue.mean} s (${sv.queue.mean_kind})` : "N/A"],
+    ["spill", sv.spill_bytes != null ? `${(sv.spill_bytes/1e9).toFixed(1)} GB · ${sv.spill_saves ?? 0} saves / ${sv.spill_restores ?? 0} restores` : "N/A"],
+    ["prefix hit", sv.hit_pct != null ? sv.hit_pct + " % of prompt tokens" : "N/A"],
+    ["slots", sv.slots_active != null ? `${sv.running ?? 0} active / ${sv.slots_active}` : "N/A"],
+    ["GPU", sv.gpu_telem && sv.gpu_telem[0] ? `${sv.gpu_telem[0].busy_pct ?? "N/A"}% · ${sv.gpu_telem[0].power_w ?? "N/A"} W · ${sv.gpu_telem[0].temp_c ?? "N/A"} °C` : "N/A"],
+    ["stale", sv.stale ? "yes (engine unreachable)" : "no"],
     ["tokens / step", sv.tokens_per_step ?? "-"],
     ["accept by pos", (sv.accept_by_pos||[]).map(v=>v==null?"-":v+"%").join(" / ") || "-"],
   ];

@@ -487,6 +487,7 @@ def tail_file(path: Path, n: int = 120, max_bytes: int = 400_000) -> str:
 def parse_metrics(text: str) -> dict:
     d: dict[str, float] = {}
     pos: dict[str, float] = {}
+    hist: dict[str, list] = {}
     for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
@@ -497,11 +498,162 @@ def parse_metrics(text: str) -> dict:
             continue
         if 'position="' in head:
             pos[head.split('position="')[1].split('"')[0]] = v
+        elif '_bucket{le="' in head:
+            name, rest = head.split('_bucket{le="', 1)
+            le = rest.split('"', 1)[0]
+            hist.setdefault(name, []).append(
+                (float("inf") if le == "+Inf" else float(le), int(v)))
         else:
             d[head.split("{")[0]] = v
     d["_pos"] = pos
+    d["_hist"] = hist
     return d
 
+
+def _bucket_mean(buckets):
+    """Arithmetic mean from cumulative bucket counts (a bucket-bound estimate)."""
+    if not buckets:
+        return None
+    total = buckets[-1][1]
+    if not total:
+        return None
+    mean = 0.0
+    lo = 0.0
+    prev = 0
+    for le, cum in buckets:
+        delta = cum - prev
+        mean += delta * (lo if le == float("inf") else (lo + le) / 2)
+        if le != float("inf"):
+            lo = le
+        prev = cum
+    return mean / total
+
+
+def _hist_stats(buckets, sum_=None, count=None) -> dict | None:
+    """Mean and p50/p95 of a Prometheus histogram. The arithmetic mean uses
+    _sum/_count when both are available and valid (exact); the bucket-bound
+    mean is the fallback, labelled as such. Percentiles stay bucket estimates
+    (the +Inf bucket only caps them), kept separate from the mean. None without
+    samples."""
+    buckets = sorted(buckets or [])
+    total = buckets[-1][1] if buckets else 0
+    if count is not None and count > 0 and sum_ is not None and sum_ >= 0:
+        mean, kind = sum_ / count, "exact"
+    else:
+        mean = _bucket_mean(buckets)
+        if mean is None:
+            return None
+        kind = "estimated"
+    n = int(count) if count else int(total)
+    if not n:
+        return None
+
+    def pct(frac):
+        target = frac * total
+        for le, cum in buckets:
+            if cum >= target:
+                return None if le == float("inf") else round(le, 3)
+        return None
+
+    return {"mean": round(mean, 4), "p50": pct(0.5), "p95": pct(0.95),
+            "n": n, "mean_kind": kind}
+
+
+_UNIT_TS = {"t": 0.0, "v": ""}
+
+
+def _unit_start_ts() -> str:
+    """ExecMainStartTimestamp of the serve unit - the running engine's identity
+    across restarts. Cached 30 s: it changes only on restart."""
+    now = time.time()
+    if now - _UNIT_TS["t"] < 30:
+        return _UNIT_TS["v"]
+    rc, out = sh(["systemctl", "--user", "show", "-p", "ExecMainStartTimestamp",
+                  "--value", UNIT], timeout=5)
+    v = out.strip() if rc == 0 else ""
+    _UNIT_TS.update(t=now, v=v)
+    return v
+
+
+_RATE_LOCK = threading.Lock()
+_RATE_CACHE: dict = {"last": None, "retained": None}
+
+
+def _rates(m: dict, session: tuple) -> dict:
+    """Generation/prompt tokens-per-second from consecutive /metrics counter
+    deltas (monotonic clock, inside the existing poll - no background thread).
+    First sample, zero elapsed, counter reset, session change and missing
+    metrics are unknown; idle with valid samples is a true 0. The last non-idle
+    rate is retained per engine session and labelled separately - never as live."""
+    out = {"gen_tps": None, "prompt_tps": None,
+           "last_gen_tps": None, "last_prompt_tps": None}
+    gen = m.get("vllm:generation_tokens_total")
+    prompt = m.get("vllm:prompt_tokens_total")
+    with _RATE_LOCK:
+        last = _RATE_CACHE["last"]
+        if last and last["session"] != session:
+            _RATE_CACHE["retained"] = None
+            last = None
+        retained = _RATE_CACHE["retained"]
+        if retained and retained["session"] == session:
+            out["last_gen_tps"] = retained["gen_tps"]
+            out["last_prompt_tps"] = retained["prompt_tps"]
+        if gen is not None and prompt is not None and gen >= 0 and prompt >= 0:
+            now = time.monotonic()
+            if last and last["session"] == session:
+                if gen >= last["gen"] and prompt >= last["prompt"]:
+                    dt = now - last["t"]
+                    if dt > 0:
+                        g = round((gen - last["gen"]) / dt, 1)
+                        p = round((prompt - last["prompt"]) / dt, 1)
+                        out["gen_tps"], out["prompt_tps"] = g, p
+                        if g > 0 or p > 0:
+                            _RATE_CACHE["retained"] = {
+                                "gen_tps": g, "prompt_tps": p,
+                                "session": session}
+                else:
+                    # counter reset: invalidate retained rates, re-baseline
+                    _RATE_CACHE["retained"] = None
+            _RATE_CACHE["last"] = {"t": now, "gen": gen, "prompt": prompt,
+                                   "session": session}
+    return out
+
+
+_GPU: dict = {"tried": False, "lib": None}
+_GPU_LIVE: dict = {"inst": None}
+
+
+def _gpu_lib():
+    """bline_ui_lib, guarded: an older engine checkout without it, or any import
+    problem, leaves the launcher fully functional (GPU telemetry -> None)."""
+    if not _GPU["tried"]:
+        _GPU["tried"] = True
+        try:
+            import sys as _sys
+            sp = str(BLINE / "scripts")
+            if sp not in _sys.path:
+                _sys.path.insert(0, sp)
+            import bline_ui_lib
+            _GPU["lib"] = bline_ui_lib
+        except Exception:  # noqa: BLE001
+            _GPU["lib"] = None
+    return _GPU["lib"]
+
+
+def gpu_telemetry() -> list | None:
+    """Per-card GPU readings (power, busy %, clock, temperature, VRAM used) via
+    bline_ui_lib's sysfs reader; None when the library or the cards are absent.
+    The first read after a pause carries no power/busy (no interval to measure)."""
+    lib = _gpu_lib()
+    if lib is None:
+        return None
+    try:
+        if _GPU_LIVE["inst"] is None:
+            _GPU_LIVE["inst"] = lib.GpuLive()
+        _info, live = _GPU_LIVE["inst"].read(time.time())
+        return live or None
+    except Exception:  # noqa: BLE001
+        return None
 
 def api_get(path: str, port: int, timeout: float = 2.5) -> str:
     try:
@@ -1595,6 +1747,11 @@ def server_state() -> dict:
           "running": None, "waiting": None, "kv_used": None, "kv_pool": None, "rss_gb": None,
           "generated": 0, "prompt": 0, "drafts": 0, "accepted": 0, "accept_pct": None,
           "accept_by_pos": [], "tokens_per_step": None, "preemptions": 0, "hits": 0, "queries": 0,
+          "hit_pct": None, "snapshots": None, "spill_bytes": None, "spill_saves": None,
+          "spill_restores": None, "slots_active": None, "host_ram_avail_gb": None,
+          "ttft": None, "tpot": None, "e2e": None, "queue": None,
+          "gen_tps": None, "prompt_tps": None, "last_gen_tps": None, "last_prompt_tps": None,
+          "stale": None, "gpu_telem": None,
           "model": "", "gpu": "", "driver": "", "build": "", "pci": "", "vram": None,
           "experts_hot": None, "experts_total": None, "last_tok_s": None}
     st["port_open"] = port_open(int(s["port"]))
@@ -1623,9 +1780,35 @@ def server_state() -> dict:
                 break
             st["accept_by_pos"].append(round(100 * v / prev, 1) if prev else None)
             prev = v
+        # acceptance: accepted / proposed draft tokens (the engine's own
+        # counters). Missing, zero denominator or inconsistent (accepted >
+        # proposed) stays unknown - never a misleading percentage.
+        acc = m.get("vllm:spec_decode_num_accepted_tokens_total")
+        draft_tokens = m.get("vllm:spec_decode_num_draft_tokens_total")
+        if (acc is not None and draft_tokens is not None
+                and draft_tokens > 0 and 0 <= acc <= draft_tokens):
+            st["accept_pct"] = round(100 * acc / draft_tokens, 1)
         if st["drafts"]:
-            st["accept_pct"] = round(100 * st["accepted"] / (7 * st["drafts"]), 1)
             st["tokens_per_step"] = round((st["accepted"] + st["drafts"]) / st["drafts"], 2)
+        st["hit_pct"] = round(100 * st["hits"] / st["queries"], 1) \
+            if st["queries"] and 0 <= st["hits"] <= st["queries"] else None
+        for key, name in (("snapshots", "xenithium:prefix_cache_snapshots"),
+                          ("spill_bytes", "xenithium:kv_spill_bytes"),
+                          ("spill_saves", "xenithium:kv_spill_saves_total"),
+                          ("spill_restores", "xenithium:kv_spill_restores_total"),
+                          ("slots_active", "xenithium:request_slots")):
+            v = m.get(name)
+            st[key] = int(v) if v is not None else None
+        host_ram = m.get("xenithium:host_memory_available_bytes")
+        st["host_ram_avail_gb"] = round(host_ram / 1e9, 1) if host_ram is not None else None
+        hist = m.get("_hist") or {}
+        for key, hname in (("ttft", "vllm:time_to_first_token_seconds"),
+                           ("tpot", "vllm:request_time_per_output_token_seconds"),
+                           ("e2e", "vllm:e2e_request_latency_seconds"),
+                           ("queue", "vllm:request_queue_time_seconds")):
+            st[key] = _hist_stats(hist.get(hname),
+                                  m.get(hname + "_sum"),
+                                  m.get(hname + "_count"))
     models = api_get("/v1/models", int(s["port"]))
     if models:
         try:
@@ -1645,6 +1828,13 @@ def server_state() -> dict:
         c["engine"] = bool(engine_pci) and c.get("pci") == engine_pci
     st["vram"] = cards
     st["served_model"] = served_model_path()
+    # Running-engine identity from launch metadata: build rev, served model and
+    # unit start timestamp. Mutable launcher settings (e.g. an unsaved or inactive
+    # drafter selection) must not invalidate the running engine's metrics.
+    session = (st.get("build") or "", st.get("model") or "", _unit_start_ts())
+    st.update(_rates(m if txt else {}, session))
+    st["stale"] = (not st["port_open"]) or not txt  # failed scrape = stale
+    st["gpu_telem"] = gpu_telemetry()
     # Persistent token totals: fold the engine's session counter into an all-time +
     # per-model running total (starts now; no history to backfill), then read it back.
     accumulate_tokens(st["generated"], st["model"])
@@ -1805,6 +1995,7 @@ def launch(s: dict) -> dict:
     message = f"{UNIT} started"
     if hermes_note:
         message += " " + hermes_note
+    _UNIT_TS.update(t=0.0, v="")  # a launch invalidates the cached unit timestamp
     return {"ok": True, "message": message, "cmd": cmd_preview(s), "served_name": served}
 
 
@@ -1895,6 +2086,7 @@ def stop() -> dict:
         if not unit_active() and not port_open(settings()["port"]):
             break
         time.sleep(0.5)
+    _UNIT_TS.update(t=0.0, v="")  # a stop invalidates the cached unit timestamp
     return {"ok": rc == 0, "message": "stopped" if rc == 0 else "stop failed"}
 
 
