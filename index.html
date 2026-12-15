@@ -312,7 +312,8 @@ pre{margin:0; background:var(--bg); border:1px solid var(--border); border-radiu
       </div>
       <div class="note" id="presetNote">A preset snapshots the settings <b>and every ticked flag</b>.
         <span id="builtinRestore" style="display:none">built-ins hidden in this browser —
-        <a href="#" onclick="restoreBuiltins(); return false;" style="color:var(--accent)">restore built-ins</a></span></div>
+        <a href="#" onclick="restoreBuiltins(); return false;" style="color:var(--accent)">restore built-ins</a></span>
+        <label style="margin-left:10px"><input type="checkbox" id="showLegacy" onchange="toggleLegacy(this)"> show legacy presets</label></div>
     </div>
 
     <div class="panel">
@@ -823,15 +824,25 @@ function presetActive(p){
   return true;
 }
 function renderPresets(presets, deleted){
+  const box = $("showLegacy");
+  if (box) box.checked = localStorage.getItem("blineShowLegacy") === "1";
+  const showLegacy = !!(box && box.checked);
   const c = $("pillsContainer");
-  c.innerHTML = presets.map((p,i)=>`
+  c.innerHTML = presets.map((p,i)=>{
+    if (p.builtin && p.legacy && !showLegacy) return "";
+    return `
     <span class="launch-pill ${p.builtin?"builtin":""} ${presetActive(p)?"active":""}" onclick="applyPreset(${i})" title="${(p.sub||"").replace(/"/g,"&quot;")}${presetActive(p)?' · currently loaded in the launch command builder':''}">
       <span class="pill-body"><span class="nm">${p.name}</span>
       <span class="pill-kind">${p.builtin?"built-in":"user"}</span></span>
       ${p.builtin?`<span class="x" onclick="event.stopPropagation();deleteBuiltin('${p.name}')" title="hide built-in">✕</span>`
                  :`<span class="x" onclick="event.stopPropagation();deletePreset('${p.name}')" title="delete">✕</span>`}
-    </span>`).join("");
+    </span>`;
+  }).join("");
   $("builtinRestore").style.display = (deleted||[]).length ? "inline" : "none";
+}
+function toggleLegacy(el){
+  localStorage.setItem("blineShowLegacy", el.checked ? "1" : "0");
+  load();
 }
 function scrollPills(dir){ $("pillsContainer").scrollBy({left: dir*260, behavior:"smooth"}); }
 
@@ -839,14 +850,11 @@ async function applyPreset(i){
   _launchCleared = false;
   const p = (S.presets||[])[i];
   if (!p) return;
-  // REPLACE, not merge: a key the preset omits (e.g. drafter_path) must reset to its
-  // default, or the previous preset's value leaks through (the MTP "none" drafter_path
-  // used to stick into ART/AGENT, so they never loaded DFlash2).
-  const merged = {...DEFAULT_SETTINGS, ...(p.settings||{})};
-  await api("/api/settings", merged);
-  // Clear first, then apply this preset's overrides: a preset that omits XEN_MTP must
-  // not inherit the previous preset's XEN_MTP.
-  await api("/api/overrides", {overrides: p.overrides || {}, clear: true});
+  // The server merges: modern built-in profiles preserve the system settings (model,
+  // drafter path, GPU, build, host, port) and replace the rest; legacy and user
+  // presets REPLACE everything, so a key the preset omits resets to its default.
+  const d = await api("/api/presets/apply", {name: p.name});
+  if (!d.ok) { toast("apply failed", d.message, true); return; }
   await loadFlags();
   await load();
   toast("preset applied", p.name);

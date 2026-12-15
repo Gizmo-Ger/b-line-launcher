@@ -243,9 +243,12 @@ def _valid_int(key, v):
 CTX_RUNGS = [262144, 524288, 1048576]
 KVPOOL_RUNGS = ["auto", 262144, 524288, 1048576]
 
-# built-in presets: the measured one-card config plus the A/B arms
+# Built-in presets: the original 13 measured/tuned lanes (legacy: kept verbatim for
+# backward compatibility, hidden behind a toggle in the UI) plus the compact modern
+# operating profiles (no legacy flag: tuning knobs only, system settings preserved
+# on apply, no hardware claims or experimental flags).
 BUILTIN_PRESETS = [
-    {"name": "Measured 1-card", "builtin": True,
+    {"name": "Measured 1-card", "builtin": True, "legacy": True,
      "sub": "serve-1card defaults: 334-430 tok/s on this box",
      "settings": {"slots": 16, "context": 1048576, "kv_pool": "auto", "kv": "int8-v4",
                   "vision": 1, "reserve": "1.6", "prefill_chunk": 4096, "thinking_budget": 8192,
@@ -254,19 +257,19 @@ BUILTIN_PRESETS = [
                   "temperature": "", "top_p": "", "top_k": "", "min_p": "",
                   "presence_penalty": "", "repetition_penalty": ""},
      "overrides": {}},
-    {"name": "Drafter off (A/B)", "builtin": True,
+    {"name": "Drafter off (A/B)", "builtin": True, "legacy": True,
      "sub": "XEN_DRAFTER=0 - the 141 tok/s baseline",
      "settings": {"drafter": 0}, "overrides": {}},
-    {"name": "Vision off", "builtin": True,
+    {"name": "Vision off", "builtin": True, "legacy": True,
      "sub": "no image encoder: ~1 GiB and KV room back",
      "settings": {"vision": 0}, "overrides": {}},
-    {"name": "Code / SVG temp 0.6", "builtin": True,
+    {"name": "Code / SVG temp 0.6", "builtin": True, "legacy": True,
      "sub": "the sampling the 430 tok/s SVG rolls used",
      "settings": {"temperature": "0.6"}, "overrides": {}},
-    {"name": "Big pool 1M", "builtin": True,
+    {"name": "Big pool 1M", "builtin": True, "legacy": True,
      "sub": "XEN_KV_POOL_TOKENS=1048576 fixed",
      "settings": {"kv_pool": 1048576}, "overrides": {}},
-    {"name": "BEST TUNED QFN", "builtin": True,
+    {"name": "BEST TUNED QFN", "builtin": True, "legacy": True,
      "sub": "The 80.6 tok/s lane: 262K ctx, pool 262144, 2 slots, reserve 0.5, step-rows 16, drafter-cut 0.02, moe-cpu 16 threads at 100%",
      "settings": {"context": 262144, "kv_pool": 262144, "kv": "int8-v4", "vision": 0,
                   "reserve": "0.5", "prefill_chunk": 2048, "thinking_budget": 64, "effort_raise": 1,
@@ -277,7 +280,7 @@ BUILTIN_PRESETS = [
      "overrides": {"XEN_PLE_RESIDENT": "0", "XEN_PREFIX_CACHE_GIB": "1",
                    "XEN_HOT_RANK": "auto", "XEN_MOE_CPU": "avx512", "XEN_MOE_CPU_PCT": "100",
                    "XEN_MOE_CPU_THREADS": "16", "XEN_REQ_LOG": "1"}},
-    {"name": "BEST TUNED QFN + DSpine", "builtin": True,
+    {"name": "BEST TUNED QFN + DSpine", "builtin": True, "legacy": True,
      "sub": "PARKED: B-Line's qwen38 loader refuses DSpine (only DFlash2DraftModel). Kept as the record of the try; launch will fail until DSpine is ported for qwen38",
      "settings": {"context": 262144, "kv_pool": 262144, "kv": "int8-v4", "vision": 0,
                   "reserve": "0.5", "prefill_chunk": 2048, "thinking_budget": 64, "effort_raise": 1,
@@ -288,7 +291,7 @@ BUILTIN_PRESETS = [
      "overrides": {"XEN_PLE_RESIDENT": "0", "XEN_PREFIX_CACHE_GIB": "1",
                    "XEN_HOT_RANK": "auto", "XEN_MOE_CPU": "avx512", "XEN_MOE_CPU_PCT": "100",
                    "XEN_MOE_CPU_THREADS": "16", "XEN_SEG_ROWS": "16", "XEN_REQ_LOG": "1"}},
-    {"name": "BEST TUNED QFN v3", "builtin": True,
+    {"name": "BEST TUNED QFN v3", "builtin": True, "legacy": True,
      "sub": "all six levers: step-rows 8 + seg-rows 8 (DFlash2-native), 32 moe-cpu threads, reserve 0.25, min-cold 1 / timeout 1000, cut 0.05; hot-rank stays learned",
      "settings": {"context": 262144, "kv_pool": 262144, "kv": "int8-v4", "vision": 0,
                   "reserve": "0.25", "prefill_chunk": 2048, "thinking_budget": 64, "effort_raise": 1,
@@ -301,7 +304,7 @@ BUILTIN_PRESETS = [
                    "XEN_MOE_CPU_THREADS": "32", "XEN_SEG_ROWS": "8",
                    "XEN_MOE_CPU_MIN_COLD": "1", "XEN_MOE_CPU_TIMEOUT_MS": "1000",
                    "XEN_REQ_LOG": "1"}},
-    {"name": "Qwen 3.8 FN", "builtin": True,
+    {"name": "Qwen 3.8 FN", "builtin": True, "legacy": True,
      "sub": "Measured 88.39 tok/s Qwen3.8-Flash-Next lane: step-rows 16 + seg-rows 8, reserve 0.5, prefill 4096, 22 moe-cpu threads, pct 100, cut 0.05",
      "settings": {"context": 262144, "kv_pool": 262144, "kv": "int8-v4", "vision": 0,
                   "reserve": "0.5", "prefill_chunk": 4096, "thinking_budget": 64, "effort_raise": 1,
@@ -314,10 +317,10 @@ BUILTIN_PRESETS = [
                    "XEN_MOE_CPU_THREADS": "22", "XEN_SEG_ROWS": "8",
                    "XEN_MOE_CPU_MIN_COLD": "1", "XEN_MOE_CPU_TIMEOUT_MS": "1000",
                    "XEN_REQ_LOG": "1"}},
-    {"name": "35B Art", "builtin": True,
+    {"name": "35B Art", "builtin": True, "legacy": True,
      "sub": "art rolls: temperature 0.45, top_p 0.9, vision OFF (vision + DFlash2 + 1M ctx on one card drops the roll late)",
      "settings": {"temperature": "0.45", "top_p": "0.9", "vision": 0}, "overrides": {}},
-    {"name": "ART 35B 1M", "builtin": True,
+    {"name": "ART 35B 1M", "builtin": True, "legacy": True,
      "sub": "35B art lane: 1M ctx, reserve 1.5, prefill 2048, thinking 64, temp 0.6 / top_p 0.95 / top_k 20 / min_p 0.05, vision off",
      "settings": {"port": "8000", "host": "127.0.0.1", "slots": "16", "context": "1048576",
                   "kv_pool": "auto", "kv": "int8-v4", "reserve": "1.5", "prefill_chunk": "2048",
@@ -327,7 +330,7 @@ BUILTIN_PRESETS = [
                   "vision": "0", "drafter": "1", "drafter_cut": "0", "feat_tap": "1",
                   "step_rows": "32", "card": "0"},
      "overrides": {"XEN_REQ_LOG": "1"}},
-    {"name": "AGENT 35B 1M", "builtin": True,
+    {"name": "AGENT 35B 1M", "builtin": True, "legacy": True,
      "sub": "35B agent lane: 1M ctx, thinking 1024, moe-cpu 22 threads at 100%, seg-rows 8, temp 0.6 / top_p 0.95",
      "settings": {"port": "8000", "host": "127.0.0.1", "slots": "16", "context": "1048576",
                   "kv_pool": "auto", "kv": "int8-v4", "reserve": "1.5", "prefill_chunk": "2048",
@@ -340,7 +343,7 @@ BUILTIN_PRESETS = [
                    "XEN_HOT_RANK": "auto", "XEN_MOE_CPU": "avx512", "XEN_MOE_CPU_PCT": "100",
                    "XEN_SEG_ROWS": "8", "XEN_MOE_CPU_MIN_COLD": "1",
                    "XEN_MOE_CPU_TIMEOUT_MS": "1000", "XEN_MOE_CPU_THREADS": "22"}},
-    {"name": "35B MTP head", "builtin": True,
+    {"name": "35B MTP head", "builtin": True, "legacy": True,
      "sub": "Qwen4-35B-A3B on the checkpoint's OWN MTP drafter (runtime/mtp-int4-vhead-1207, the 1207 weight update) instead of DFlash2 — drafter_path none, XEN_MTP set, depth 3. A/B against the DFlash2 lane.",
      "settings": {"port": "8000", "host": "127.0.0.1", "slots": "16", "context": "1048576",
                   "kv_pool": "auto", "kv": "int8-v4", "reserve": "1.5", "prefill_chunk": "2048",
@@ -355,6 +358,89 @@ BUILTIN_PRESETS = [
                    "XEN_MOE_CPU_TIMEOUT_MS": "1000", "XEN_MOE_CPU_THREADS": "22",
                    "XEN_MTP": "~/models/qwen4-35b-a3b-w4/runtime/mtp-int4-vhead-1207",
                    "XEN_MTP_DEPTH": "3", "XEN_DRAFT_VOCAB": "98304"}},
+    # --- modern operating profiles: tuning knobs only. System settings (model,
+    # drafter path, GPU, build, host, port) are preserved on apply; no hardware
+    # claims, no experimental flags, overrides stay empty. ---
+    {"name": "Balanced", "builtin": True,
+     "sub": "The default operating point: 262K ctx, 8 slots, drafter on",
+     "settings": {"slots": 8, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 4096, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "", "top_p": "", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Coding Agent", "builtin": True,
+     "sub": "16 slots, reasoning budget, agentic sampling",
+     "settings": {"slots": 16, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 8192, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "0.6", "top_p": "0.95", "top_k": "20", "min_p": "0.05",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Long Context Agent", "builtin": True,
+     "sub": "1M ctx, 8K thinking budget, agentic sampling",
+     "settings": {"slots": 4, "context": 1048576, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 2048,
+                  "thinking_budget": 8192, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "0.6", "top_p": "0.95", "top_k": "20", "min_p": "0.05",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Single User", "builtin": True,
+     "sub": "One stream at a time: 1 slot, drafter on",
+     "settings": {"slots": 1, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 4096, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "", "top_p": "", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Concurrent Serving", "builtin": True,
+     "sub": "16 slots, small thinking budget, throughput-oriented",
+     "settings": {"slots": 16, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 1024, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "", "top_p": "", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Vision", "builtin": True,
+     "sub": "Image input enabled: 4 slots, vision on",
+     "settings": {"slots": 4, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 1, "reserve": "1.6", "prefill_chunk": 2048,
+                  "thinking_budget": 4096, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "", "top_p": "", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Creative", "builtin": True,
+     "sub": "Open-ended generation: temperature 0.8",
+     "settings": {"slots": 4, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 64, "effort_raise": 1, "drafter": 1,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "0.8", "top_p": "0.95", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
+    {"name": "Benchmark Baseline", "builtin": True,
+     "sub": "1 slot, drafter off, greedy sampling (temperature 0)",
+     "settings": {"slots": 1, "context": 262144, "kv_pool": "auto", "kv": "int8-v4",
+                  "vision": 0, "reserve": "1.6", "prefill_chunk": 4096,
+                  "thinking_budget": 0, "effort_raise": 1, "drafter": 0,
+                  "drafter_cut": "0", "feat_tap": 1, "step_rows": 32,
+                  "sample_threads": 8, "decode_wire": "bf16",
+                  "temperature": "0", "top_p": "", "top_k": "", "min_p": "",
+                  "presence_penalty": "", "repetition_penalty": ""},
+     "overrides": {}},
 ]
 
 # host-RAM holders worth offering to stop before a launch (never the engine itself)
@@ -1099,6 +1185,26 @@ def deleted_builtins_list() -> list[str]:
         return []
 
 
+# System settings a modern operating profile must not clobber: the machine choices
+# (which checkpoint, which drafter, which GPU, which build, where to bind, which
+# port) are orthogonal to the performance profile being switched.
+PRESET_SYSTEM_KEYS = ("model", "drafter_path", "card", "build", "host", "port")
+
+
+def merge_preset_settings(current: dict, preset: dict) -> dict:
+    """The settings dict produced by applying a preset.
+
+    Legacy and user presets REPLACE: keys the preset omits reset to DEFAULTS (the
+    documented anti-leak semantics). Modern built-in profiles keep the system
+    settings from the current config and REPLACE everything else."""
+    merged = dict(DEFAULTS)
+    if preset.get("builtin") and not preset.get("legacy"):
+        for k in PRESET_SYSTEM_KEYS:
+            merged[k] = current.get(k, DEFAULTS[k])
+    merged.update(preset.get("settings") or {})
+    return merged
+
+
 # ---------------------------------------------------------------- control
 
 def env_overrides(s: dict) -> list[str]:
@@ -1580,6 +1686,31 @@ class Handler(BaseHTTPRequestHandler):
                          "sub": body.get("sub") or ""})
             PRESETS.write_text(json.dumps(user, indent=1))
             self._json({"ok": True, "presets": load_presets()})
+        elif path == "/api/presets/apply":
+            try:
+                name = str(body.get("name") or "")
+                preset = next((p for p in load_presets() if p["name"] == name), None)
+                if preset is None:
+                    self._json({"ok": False, "message": f"preset not found: {name}"}, 400)
+                    return
+                with _CONFIG_LOCK:
+                    cur = settings()
+                    merged = merge_preset_settings(cur, preset)
+                    # Overrides: keep the KV-spill family (system storage settings
+                    # with known semantics), drop the previous profile's performance
+                    # flags, then apply the preset's own. One atomic write - no
+                    # intermediate configuration on disk.
+                    ov = {k: v for k, v in (cur.get("overrides") or {}).items()
+                          if k.startswith(("XEN_KV_SPILL", "XEN_SPILL"))}
+                    ov.update(preset.get("overrides") or {})
+                    merged["overrides"] = reconcile_served_name(
+                        ov, Path(str(merged.get("model") or MODEL)))
+                    write_config_atomic(merged)
+                self._json({"ok": True, "settings": merged})
+            except ValueError as e:
+                self._json({"ok": False, "message": str(e)}, 400)
+            except OSError as e:
+                self._json({"ok": False, "message": f"config write failed: {e}"}, 500)
         elif path == "/api/presets/delete":
             user = []
             try:
